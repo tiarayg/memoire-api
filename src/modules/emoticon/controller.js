@@ -1,4 +1,4 @@
-import { validationResult } from "express-validator";
+import { handleValidation } from "../../utils/validate.js";
 import {
   successResponse,
   errorResponse,
@@ -11,15 +11,6 @@ import {
   updateEmoticonService,
   deleteEmoticonService,
 } from "./service.js";
-
-function handleValidation(req, res) {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    errorResponse(res, "Validation failed.", errors.array(), 422);
-    return false;
-  }
-  return true;
-}
 
 // GET /emoticons
 export async function getAllEmoticons(req, res) {

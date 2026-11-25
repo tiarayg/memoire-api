@@ -1,4 +1,4 @@
-import { validationResult } from "express-validator";
+import { handleValidation } from "../../utils/validate.js";
 import { successResponse, errorResponse, serverErrorResponse } from "../../utils/response.js";
 import {
   registerService,
@@ -8,15 +8,6 @@ import {
   submitOtpService,
   resetPasswordService,
 } from "./service.js";
-
-function handleValidation(req, res) {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    errorResponse(res, "Validation failed.", errors.array(), 422);
-    return false;
-  }
-  return true;
-}
 
 // POST /auth/register
 export async function register(req, res) {
