@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import morgan from "morgan";
 import authRouter from "./modules/auth/route.js";
+import emoticonRouter from "./modules/emoticon/route.js";
 
 const app = express();
 
@@ -12,6 +13,7 @@ app.use(express.urlencoded({ extended: true }));
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 app.use("/auth", authRouter);
+app.use("/emoticons", emoticonRouter);
 
 app.get("/", (req, res) => {
   res.json({ message: "Memoire API is running 🎉" });
