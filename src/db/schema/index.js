@@ -5,9 +5,20 @@ import {
   text,
   boolean,
   integer,
-  uniqueIndex,
+  timestamp,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
+
+// ─── email_otps ───────────────────────────────────────────────────────────────
+export const email_otps = pgTable("email_otps", {
+  id: serial("id").primaryKey(),
+  email: varchar("email", { length: 255 }).notNull(),
+  otp: varchar("otp", { length: 6 }).notNull(),
+  reset_token: varchar("reset_token", { length: 255 }),
+  is_verified: boolean("is_verified").default(false).notNull(),
+  expires_at: timestamp("expires_at").notNull(),
+  created_at: timestamp("created_at").defaultNow().notNull(),
+});
 
 // ─── emoticons ───────────────────────────────────────────────────────────────
 export const emoticons = pgTable("emoticons", {
