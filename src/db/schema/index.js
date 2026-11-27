@@ -79,6 +79,8 @@ export const capsules = pgTable("capsules", {
     .references(() => users.id),
   name: varchar("name", { length: 255 }).notNull(),
   description: text("description"),
+  date_open: timestamp("date_open").notNull(),
+  is_open: boolean("is_open").default(false).notNull(),
 });
 
 // ─── capsule_users ────────────────────────────────────────────────────────────
