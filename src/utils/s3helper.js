@@ -5,43 +5,108 @@ import {
 } from "@aws-sdk/client-s3";
 import { v4 as uuidv4 } from "uuid";
 import path from "path";
+import fs from "fs/promises";
 
-const s3 = new S3Client({
-  region: process.env.AWS_REGION,
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  },
-});
+const UPLOADS_ROOT = path.resolve("uploads");
 
-const BUCKET = process.env.AWS_S3_BUCKET;
+function isS3Configured() {
+  const { AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET } =
+    process.env;
+  if (!AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY || !AWS_S3_BUCKET) {
+    return false;
+  }
+  if (
+    AWS_ACCESS_KEY_ID.startsWith("your_") ||
+    AWS_SECRET_ACCESS_KEY.startsWith("your_") ||
+    AWS_S3_BUCKET.startsWith("your_")
+  ) {
+    return false;
+  }
+  return true;
+}
 
-/**
- * Upload a single file buffer to S3.
- * @param {Express.Multer.File} file  - Multer file object
- * @param {string} folder             - Destination folder inside the bucket (e.g. "capsules")
- * @returns {Promise<string>}         - Public URL of the uploaded file
- */
-export async function uploadToS3(file, folder = "uploads") {
-  const ext = path.extname(file.originalname);
-  const key = `${folder}/${uuidv4()}${ext}`;
+let s3Client = null;
+function getS3Client() {
+  if (!s3Client) {
+    s3Client = new S3Client({
+      region: process.env.AWS_REGION,
+      credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+      },
+    });
+  }
+  return s3Client;
+}
 
-  const command = new PutObjectCommand({
-    Bucket: BUCKET,
-    Key: key,
-    Body: file.buffer,
-    ContentType: file.mimetype,
-  });
+function getLocalBaseUrl() {
+  const port = process.env.PORT || 3000;
+  return (process.env.APP_URL || `http://localhost:${port}`).replace(/\/$/, "");
+}
 
-  await s3.send(command);
+function sanitizeFolder(folder) {
+  return String(folder || "uploads").replace(/[^a-zA-Z0-9_-]/g, "") || "uploads";
+}
 
-  return `https://${BUCKET}.s3.${process.env.AWS_REGION}.amazonaws.com/${key}`;
+function extractLocalUploadRelativePath(urlOrKey) {
+  if (!urlOrKey) return null;
+  let pathname = urlOrKey;
+
+  if (urlOrKey.startsWith("http://") || urlOrKey.startsWith("https://")) {
+    try {
+      pathname = new URL(urlOrKey).pathname;
+    } catch {
+      return null;
+    }
+  }
+
+  if (pathname.startsWith("/uploads/")) {
+    return pathname.slice("/uploads/".length);
+  }
+  if (pathname.startsWith("uploads/")) {
+    return pathname.slice("uploads/".length);
+  }
+  return null;
 }
 
 /**
- * Upload multiple files to S3 in parallel.
+ * Upload a single file buffer to S3, or save locally under /uploads when S3 credentials are not configured.
+ * @param {Express.Multer.File} file  - Multer file object
+ * @param {string} folder             - Destination folder inside the bucket / uploads dir (e.g. "capsules")
+ * @returns {Promise<string>}         - Public URL of the uploaded file
+ */
+export async function uploadToS3(file, folder = "uploads") {
+  const safeFolder = sanitizeFolder(folder);
+  const ext = path.extname(file.originalname || "").replace(/[^a-zA-Z0-9.]/g, "");
+  const filename = `${uuidv4()}${ext}`;
+  const key = `${safeFolder}/${filename}`;
+
+  if (isS3Configured()) {
+    const bucket = process.env.AWS_S3_BUCKET;
+    const command = new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: file.buffer,
+      ContentType: file.mimetype,
+    });
+
+    await getS3Client().send(command);
+
+    return `https://${bucket}.s3.${process.env.AWS_REGION}.amazonaws.com/${key}`;
+  }
+
+  // Fallback: local disk storage in ./uploads/<folder>/<filename>
+  const targetDir = path.join(UPLOADS_ROOT, safeFolder);
+  await fs.mkdir(targetDir, { recursive: true });
+  await fs.writeFile(path.join(targetDir, filename), file.buffer);
+
+  return `${getLocalBaseUrl()}/uploads/${key}`;
+}
+
+/**
+ * Upload multiple files in parallel (S3 or local fallback).
  * @param {Express.Multer.File[]} files - Array of Multer file objects
- * @param {string} folder               - Destination folder inside the bucket
+ * @param {string} folder               - Destination folder
  * @returns {Promise<string[]>}         - Array of public URLs
  */
 export async function uploadManyToS3(files, folder = "uploads") {
@@ -49,30 +114,46 @@ export async function uploadManyToS3(files, folder = "uploads") {
 }
 
 /**
- * Delete a file from S3 by its full URL or key.
- * @param {string} urlOrKey - Full S3 URL or object key (e.g. "uploads/abc.jpg")
+ * Delete a file from local storage or S3 by its full URL or key.
+ * @param {string} urlOrKey - Full URL or object key (e.g. "uploads/abc.jpg")
  * @returns {Promise<void>}
  */
 export async function deleteFromS3(urlOrKey) {
-  let key = urlOrKey;
+  if (!urlOrKey) return;
 
-  // Extract key from full URL if needed
+  const localRelPath = extractLocalUploadRelativePath(urlOrKey);
+  if (localRelPath) {
+    const resolvedPath = path.resolve(UPLOADS_ROOT, localRelPath);
+    if (!resolvedPath.startsWith(UPLOADS_ROOT + path.sep)) {
+      return;
+    }
+    try {
+      await fs.unlink(resolvedPath);
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+    return;
+  }
+
+  if (!isS3Configured()) return;
+
+  let key = urlOrKey;
   if (urlOrKey.startsWith("https://")) {
     const url = new URL(urlOrKey);
     key = url.pathname.slice(1); // remove leading "/"
   }
 
   const command = new DeleteObjectCommand({
-    Bucket: BUCKET,
+    Bucket: process.env.AWS_S3_BUCKET,
     Key: key,
   });
 
-  await s3.send(command);
+  await getS3Client().send(command);
 }
 
 /**
- * Delete multiple files from S3 in parallel.
- * @param {string[]} urlsOrKeys - Array of S3 URLs or keys
+ * Delete multiple files in parallel (local or S3).
+ * @param {string[]} urlsOrKeys - Array of URLs or keys
  * @returns {Promise<void>}
  */
 export async function deleteManyFromS3(urlsOrKeys) {
