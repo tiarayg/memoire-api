@@ -15,10 +15,13 @@ Mengambil data anonymous capsule dengan urutan **acak** (`RANDOM()`), membawa da
 
 ### Query Parameters
 
-| Parameter | Type   | Default | Deskripsi                  |
-|-----------|--------|---------|----------------------------|
-| `page`    | number | `1`     | Nomor halaman              |
-| `limit`   | number | `5`     | Jumlah data per halaman    |
+| Parameter     | Type   | Default | Deskripsi                                                |
+|---------------|--------|---------|----------------------------------------------------------|
+| `page`        | number | `1`     | Nomor halaman                                            |
+| `limit`       | number | `5`     | Jumlah data per halaman                                  |
+| `search`      | string | —       | Filter kata kunci pada `title` atau `content`            |
+| `emoticon_id` | number | —       | Filter berdasarkan ID emoticon                           |
+| `seed`        | string | —       | Seed pengacakan konsisten agar pagination tidak duplikat |
 
 ### Headers
 
@@ -50,7 +53,8 @@ Mengambil data anonymous capsule dengan urutan **acak** (`RANDOM()`), membawa da
             "img_url": "https://bucket-name.s3.ap-southeast-1.amazonaws.com/anonymous-capsules/uuid-1.jpg"
           }
         ],
-        "likes_count": 8
+        "likes_count": 8,
+        "is_liked": true
       }
     ],
     "pagination": {
@@ -257,6 +261,15 @@ Menghapus data anonymous capsule beserta relasi gambar di tabel `anonymous_capsu
   "data": {
     "id": 15
   }
+}
+```
+
+### Response `403 Forbidden`
+
+```json
+{
+  "success": false,
+  "message": "Forbidden. You can only delete your own anonymous capsule."
 }
 ```
 

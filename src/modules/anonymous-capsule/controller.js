@@ -15,7 +15,7 @@ import {
 // GET /anonymous-capsule/
 export async function getAllAnonymousCapsules(req, res) {
   try {
-    const data = await getAllAnonymousCapsulesService(req.query);
+    const data = await getAllAnonymousCapsulesService(req.query, req.user?.id);
     return successResponse(res, "Anonymous capsules retrieved.", data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
@@ -62,7 +62,7 @@ export async function createAnonymousCapsule(req, res) {
 export async function deleteAnonymousCapsule(req, res) {
   if (!handleValidation(req, res)) return;
   try {
-    const data = await deleteAnonymousCapsuleService(req.params.id);
+    const data = await deleteAnonymousCapsuleService(req.params.id, req.user);
     return successResponse(res, "Anonymous capsule deleted.", data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);

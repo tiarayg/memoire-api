@@ -1,4 +1,4 @@
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, or, ilike, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import {
   anonymous_capsules,
@@ -10,15 +10,37 @@ import {
 import { parsePagination, paginatedData } from "../../utils/pagination.js";
 import { uploadManyToS3, deleteManyFromS3 } from "../../utils/s3helper.js";
 
-// ─── 1. GET /anonymous-capsule (Randomized, Paginated per 5, with images & likes count) ──
-export async function getAllAnonymousCapsulesService(query) {
+// ─── 1. GET /anonymous-capsule (Randomized/Seeded, Filtered, Paginated, with images, likes count & is_liked) ──
+export async function getAllAnonymousCapsulesService(query, currentUserId = null) {
   // Paginasi default 5 data
   const { page, limit, offset } = parsePagination(query, 5);
+  const search = query.search?.trim() || "";
+  const emoticonId = query.emoticon_id ? Number(query.emoticon_id) : null;
+  const seed = query.seed?.trim() || "";
+
+  const conditions = [];
+  if (search) {
+    conditions.push(
+      or(
+        ilike(anonymous_capsules.title, `%${search}%`),
+        ilike(anonymous_capsules.content, `%${search}%`)
+      )
+    );
+  }
+  if (emoticonId && Number.isInteger(emoticonId) && emoticonId > 0) {
+    conditions.push(eq(anonymous_capsules.emoticons_id, emoticonId));
+  }
+
+  const whereCondition = conditions.length > 0 ? and(...conditions) : undefined;
+  const orderByExpr = seed
+    ? sql`md5(${anonymous_capsules.id}::text || ':' || ${seed})`
+    : sql`RANDOM()`;
 
   const [countResult, items] = await Promise.all([
     db
       .select({ count: sql`count(*)`.mapWith(Number) })
-      .from(anonymous_capsules),
+      .from(anonymous_capsules)
+      .where(whereCondition),
     db
       .select({
         id: anonymous_capsules.id,
@@ -43,10 +65,19 @@ export async function getAllAnonymousCapsulesService(query) {
           FROM ${anonymous_capsule_likes} lk
           WHERE lk.anonymous_capsule_id = ${anonymous_capsules.id}
         )`,
+        is_liked: currentUserId
+          ? sql`EXISTS (
+              SELECT 1
+              FROM ${anonymous_capsule_likes} lk2
+              WHERE lk2.anonymous_capsule_id = ${anonymous_capsules.id}
+                AND lk2.user_id = ${Number(currentUserId)}
+            )`
+          : sql`false`,
       })
       .from(anonymous_capsules)
       .leftJoin(emoticons, eq(anonymous_capsules.emoticons_id, emoticons.id))
-      .orderBy(sql`RANDOM()`)
+      .where(whereCondition)
+      .orderBy(orderByExpr)
       .limit(limit)
       .offset(offset),
   ]);
@@ -195,7 +226,7 @@ export async function createAnonymousCapsuleService(body, files = []) {
 }
 
 // ─── 5. DELETE /anonymous-capsule/:id (Delete Anonymous Capsule) ─────────────
-export async function deleteAnonymousCapsuleService(id) {
+export async function deleteAnonymousCapsuleService(id, currentUser = null) {
   const capsuleId = Number(id);
 
   // Cek keberadaan capsule
@@ -207,6 +238,18 @@ export async function deleteAnonymousCapsuleService(id) {
 
   if (!capsule) {
     throw { status: 404, message: "Anonymous capsule not found." };
+  }
+
+  // Hanya pemilik atau admin yang boleh menghapus
+  if (
+    currentUser &&
+    !currentUser.is_admin &&
+    capsule.user_id !== Number(currentUser.id)
+  ) {
+    throw {
+      status: 403,
+      message: "Forbidden. You can only delete your own anonymous capsule.",
+    };
   }
 
   // Ambil list gambar untuk dihapus dari S3
