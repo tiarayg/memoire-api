@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
 import nodemailer from "nodemailer";
-import { eq, and, gt } from "drizzle-orm";
+import { eq, and, gt, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import { users, email_otps } from "../../db/schema/index.js";
 
@@ -50,6 +50,10 @@ async function sendOtpEmail(email, otp) {
   });
 }
 
+function normalizeEmail(email) {
+  return String(email || "").trim().toLowerCase();
+}
+
 function safeUser(user) {
   const { password, google_id, ...safe } = user;
   return safe;
@@ -58,10 +62,12 @@ function safeUser(user) {
 // ─── Register ─────────────────────────────────────────────────────────────────
 
 export async function registerService({ name, email, password }) {
+  const normalizedEmail = normalizeEmail(email);
+
   const existing = await db
     .select()
     .from(users)
-    .where(eq(users.email, email))
+    .where(sql`lower(${users.email}) = ${normalizedEmail}`)
     .limit(1);
 
   if (existing.length > 0) {
@@ -72,7 +78,7 @@ export async function registerService({ name, email, password }) {
 
   const [user] = await db
     .insert(users)
-    .values({ name, email, password: hashed })
+    .values({ name: name.trim(), email: normalizedEmail, password: hashed })
     .returning();
 
   const token = generateToken(user);
@@ -83,10 +89,12 @@ export async function registerService({ name, email, password }) {
 // ─── Login ────────────────────────────────────────────────────────────────────
 
 export async function loginService({ email, password }) {
+  const normalizedEmail = normalizeEmail(email);
+
   const [user] = await db
     .select()
     .from(users)
-    .where(eq(users.email, email))
+    .where(sql`lower(${users.email}) = ${normalizedEmail}`)
     .limit(1);
 
   if (!user) {
@@ -117,6 +125,7 @@ export async function loginGoogleService({ token }) {
 
   const payload = ticket.getPayload();
   const { sub: google_id, email, name } = payload;
+  const normalizedEmail = normalizeEmail(email);
 
   // Check by google_id or email
   let [user] = await db
@@ -130,7 +139,7 @@ export async function loginGoogleService({ token }) {
     const [byEmail] = await db
       .select()
       .from(users)
-      .where(eq(users.email, email))
+      .where(sql`lower(${users.email}) = ${normalizedEmail}`)
       .limit(1);
 
     if (byEmail) {
@@ -144,7 +153,7 @@ export async function loginGoogleService({ token }) {
       // New user via Google
       [user] = await db
         .insert(users)
-        .values({ name, email, google_id })
+        .values({ name, email: normalizedEmail, google_id })
         .returning();
     }
   }
@@ -157,10 +166,12 @@ export async function loginGoogleService({ token }) {
 // ─── Forgot Password: Send OTP ────────────────────────────────────────────────
 
 export async function sendForgotPasswordOtpService({ email }) {
+  const normalizedEmail = normalizeEmail(email);
+
   const [user] = await db
     .select()
     .from(users)
-    .where(eq(users.email, email))
+    .where(sql`lower(${users.email}) = ${normalizedEmail}`)
     .limit(1);
 
   if (!user) {
@@ -172,11 +183,11 @@ export async function sendForgotPasswordOtpService({ email }) {
   const expires_at = otpExpiresAt(10);
 
   // Invalidate old OTPs for this email
-  await db.delete(email_otps).where(eq(email_otps.email, email));
+  await db.delete(email_otps).where(sql`lower(${email_otps.email}) = ${normalizedEmail}`);
 
-  await db.insert(email_otps).values({ email, otp, expires_at });
+  await db.insert(email_otps).values({ email: normalizedEmail, otp, expires_at });
 
-  await sendOtpEmail(email, otp);
+  await sendOtpEmail(normalizedEmail, otp);
 
   return { message: "OTP has been sent to your email." };
 }
@@ -185,13 +196,14 @@ export async function sendForgotPasswordOtpService({ email }) {
 
 export async function submitOtpService({ email, otp }) {
   const now = new Date();
+  const normalizedEmail = normalizeEmail(email);
 
   const [record] = await db
     .select()
     .from(email_otps)
     .where(
       and(
-        eq(email_otps.email, email),
+        sql`lower(${email_otps.email}) = ${normalizedEmail}`,
         eq(email_otps.otp, otp),
         eq(email_otps.is_verified, false),
         gt(email_otps.expires_at, now)
@@ -204,7 +216,7 @@ export async function submitOtpService({ email, otp }) {
   }
 
   // Generate a short-lived reset token
-  const reset_token = jwt.sign({ email }, process.env.JWT_SECRET, {
+  const reset_token = jwt.sign({ email: normalizedEmail }, process.env.JWT_SECRET, {
     expiresIn: "15m",
   });
 
@@ -247,7 +259,7 @@ export async function resetPasswordService({ reset_token, new_password }) {
   await db
     .update(users)
     .set({ password: hashed })
-    .where(eq(users.email, decoded.email));
+    .where(sql`lower(${users.email}) = ${normalizeEmail(decoded.email)}`);
 
   // Invalidate the OTP record
   await db.delete(email_otps).where(eq(email_otps.id, record.id));
