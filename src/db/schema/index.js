@@ -47,6 +47,7 @@ export const anonymous_capsules = pgTable("anonymous_capsules", {
     .references(() => emoticons.id),
   title: varchar("title", { length: 255 }).notNull(),
   content: text("content").notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // ─── anonymous_capsule_images ─────────────────────────────────────────────────

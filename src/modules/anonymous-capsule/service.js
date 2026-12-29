@@ -1,4 +1,4 @@
-import { eq, and, or, ilike, sql } from "drizzle-orm";
+import { eq, and, or, ilike, desc, sql } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import {
   anonymous_capsules,
@@ -10,13 +10,14 @@ import {
 import { parsePagination, paginatedData } from "../../utils/pagination.js";
 import { uploadManyToS3, deleteManyFromS3 } from "../../utils/s3helper.js";
 
-// ─── 1. GET /anonymous-capsule (Randomized/Seeded, Filtered, Paginated, with images, likes count & is_liked) ──
+// ─── 1. GET /anonymous-capsule (Latest-first by default or Random if sort=random) ──
 export async function getAllAnonymousCapsulesService(query, currentUserId = null) {
   // Paginasi default 5 data
   const { page, limit, offset } = parsePagination(query, 5);
   const search = query.search?.trim() || "";
   const emoticonId = query.emoticon_id ? Number(query.emoticon_id) : null;
   const seed = query.seed?.trim() || "";
+  const sort = query.sort?.trim() || "latest";
 
   const conditions = [];
   if (search) {
@@ -32,9 +33,14 @@ export async function getAllAnonymousCapsulesService(query, currentUserId = null
   }
 
   const whereCondition = conditions.length > 0 ? and(...conditions) : undefined;
-  const orderByExpr = seed
-    ? sql`md5(${anonymous_capsules.id}::text || ':' || ${seed})`
-    : sql`RANDOM()`;
+  const orderByArgs =
+    sort === "random"
+      ? [
+          seed
+            ? sql`md5(${anonymous_capsules.id}::text || ':' || ${seed})`
+            : sql`RANDOM()`,
+        ]
+      : [desc(anonymous_capsules.created_at), desc(anonymous_capsules.id)];
 
   const [countResult, items] = await Promise.all([
     db
@@ -48,6 +54,7 @@ export async function getAllAnonymousCapsulesService(query, currentUserId = null
         emoticons_id: anonymous_capsules.emoticons_id,
         title: anonymous_capsules.title,
         content: anonymous_capsules.content,
+        created_at: anonymous_capsules.created_at,
         emoticon: {
           id: emoticons.id,
           name: emoticons.name,
@@ -77,7 +84,7 @@ export async function getAllAnonymousCapsulesService(query, currentUserId = null
       .from(anonymous_capsules)
       .leftJoin(emoticons, eq(anonymous_capsules.emoticons_id, emoticons.id))
       .where(whereCondition)
-      .orderBy(orderByExpr)
+      .orderBy(...orderByArgs)
       .limit(limit)
       .offset(offset),
   ]);
@@ -97,6 +104,7 @@ export async function getAnonymousCapsuleByIdService(id, currentUserId = null) {
       emoticons_id: anonymous_capsules.emoticons_id,
       title: anonymous_capsules.title,
       content: anonymous_capsules.content,
+      created_at: anonymous_capsules.created_at,
       emoticon: {
         id: emoticons.id,
         name: emoticons.name,
@@ -244,6 +252,7 @@ export async function createAnonymousCapsuleService(body, files = []) {
       emoticons_id: Number(emoticon_id),
       title: cleanTitle,
       content: content.trim(),
+      created_at: new Date(),
     })
     .returning();
 

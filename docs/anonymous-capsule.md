@@ -11,17 +11,18 @@ Base URL: `/anonymous-capsule`
 
 ## 1. GET `/anonymous-capsule/`
 
-Mengambil data anonymous capsule dengan urutan **acak** (`RANDOM()`), membawa data relasi gambar (`images`), informasi emoticon, dan hanya menampilkan **jumlah like** (`likes_count`). Menggunakan paginasi bawaan dengan default 5 data per halaman (`pagination.js`).
+Mengambil data anonymous capsule dengan urutan **terbaru lebih dulu** (`created_at DESC, id DESC`, atau `sort=random` bila ingin acak), membawa data relasi gambar (`images`), informasi emoticon, `created_at`, jumlah like (`likes_count`), dan status `is_liked`. Menggunakan paginasi bawaan dengan default 5 data per halaman (`pagination.js`).
 
 ### Query Parameters
 
-| Parameter     | Type   | Default | Deskripsi                                                |
-|---------------|--------|---------|----------------------------------------------------------|
-| `page`        | number | `1`     | Nomor halaman                                            |
-| `limit`       | number | `5`     | Jumlah data per halaman                                  |
-| `search`      | string | —       | Filter kata kunci pada `title` atau `content`            |
-| `emoticon_id` | number | —       | Filter berdasarkan ID emoticon                           |
-| `seed`        | string | —       | Seed pengacakan konsisten agar pagination tidak duplikat |
+| Parameter     | Type   | Default  | Deskripsi                                                              |
+|---------------|--------|----------|------------------------------------------------------------------------|
+| `page`        | number | `1`      | Nomor halaman                                                          |
+| `limit`       | number | `5`      | Jumlah data per halaman                                                |
+| `search`      | string | —        | Filter kata kunci pada `title` atau `content`                          |
+| `emoticon_id` | number | —        | Filter berdasarkan ID emoticon                                         |
+| `sort`        | string | `latest` | `latest` (terbaru dulu) atau `random` (acak)                           |
+| `seed`        | string | —        | Seed pengacakan konsisten saat `sort=random`                           |
 
 ### Headers
 
@@ -43,6 +44,7 @@ Mengambil data anonymous capsule dengan urutan **acak** (`RANDOM()`), membawa da
         "emoticons_id": 2,
         "title": "Hari yang cukup berat",
         "content": "Hari ini semuanya terasa melelahkan, tapi semoga besok bisa lebih baik.",
+        "created_at": "2026-12-29T04:36:00.000Z",
         "emoticon": {
           "id": 2,
           "name": "😢 Sad"
