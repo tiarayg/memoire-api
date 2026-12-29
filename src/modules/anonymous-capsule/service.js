@@ -86,6 +86,55 @@ export async function getAllAnonymousCapsulesService(query, currentUserId = null
   return paginatedData(items, total, page, limit);
 }
 
+// ─── 1b. GET /anonymous-capsule/:id (Detail by ID untuk share link) ──────────
+export async function getAnonymousCapsuleByIdService(id, currentUserId = null) {
+  const capsuleId = Number(id);
+
+  const [item] = await db
+    .select({
+      id: anonymous_capsules.id,
+      user_id: anonymous_capsules.user_id,
+      emoticons_id: anonymous_capsules.emoticons_id,
+      title: anonymous_capsules.title,
+      content: anonymous_capsules.content,
+      emoticon: {
+        id: emoticons.id,
+        name: emoticons.name,
+      },
+      images: sql`COALESCE(
+        (
+          SELECT json_agg(json_build_object('id', img.id, 'img_url', img.img_url))
+          FROM ${anonymous_capsule_images} img
+          WHERE img.anonymous_capsule_id = ${anonymous_capsules.id}
+        ),
+        '[]'::json
+      )`,
+      likes_count: sql`(
+        SELECT COUNT(*)::int
+        FROM ${anonymous_capsule_likes} lk
+        WHERE lk.anonymous_capsule_id = ${anonymous_capsules.id}
+      )`,
+      is_liked: currentUserId
+        ? sql`EXISTS (
+            SELECT 1
+            FROM ${anonymous_capsule_likes} lk2
+            WHERE lk2.anonymous_capsule_id = ${anonymous_capsules.id}
+              AND lk2.user_id = ${Number(currentUserId)}
+          )`
+        : sql`false`,
+    })
+    .from(anonymous_capsules)
+    .leftJoin(emoticons, eq(anonymous_capsules.emoticons_id, emoticons.id))
+    .where(eq(anonymous_capsules.id, capsuleId))
+    .limit(1);
+
+  if (!item) {
+    throw { status: 404, message: "Anonymous capsule not found." };
+  }
+
+  return item;
+}
+
 // ─── 2. POST /anonymous-capsule/like (Toggle Like/Unlike) ─────────────────────
 export async function toggleLikeService({ user_id, anonymous_capsule_id }) {
   // Validasi keberadaan capsule
@@ -186,12 +235,14 @@ export async function createAnonymousCapsuleService(body, files = []) {
   }
 
   // Insert anonymous_capsule
+  const cleanTitle = typeof title === "string" ? title.trim() : "";
+
   const [capsule] = await db
     .insert(anonymous_capsules)
     .values({
       user_id: Number(user_id),
       emoticons_id: Number(emoticon_id),
-      title: title.trim(),
+      title: cleanTitle,
       content: content.trim(),
     })
     .returning();

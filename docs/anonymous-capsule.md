@@ -185,7 +185,7 @@ Membuat anonymous capsule baru. Request dikirim dalam format **`multipart/form-d
 |---------------|----------|----------|--------------------------------------------------|
 | `user_id`     | integer  | ✅       | ID user pembuat                                  |
 | `emoticon_id` | integer  | ✅       | ID emoticon yang dipilih                         |
-| `title`       | string   | ✅       | Judul kapsul (maks. 255 karakter)                |
+| `title`       | string   | ❌       | Judul kapsul (opsional, maks. 255 karakter)      |
 | `content`     | string   | ✅       | Isi tulisan / unek-unek kapsul                   |
 | `images`      | file[]   | ❌       | File foto/gambar (bisa multiple, max 5 file, 10MB/file) |
 
@@ -279,5 +279,40 @@ Menghapus data anonymous capsule beserta relasi gambar di tabel `anonymous_capsu
 {
   "success": false,
   "message": "Anonymous capsule not found."
+}
+```
+
+---
+
+## 6. GET `/anonymous-capsule/:id`
+
+Mengambil detail 1 anonymous capsule berdasarkan ID (digunakan saat link cerita dibagikan ke media sosial). Endpoint ini dapat diakses secara publik tanpa wajib login (jika header `Authorization` disertakan, field `is_liked` ikut dihitung).
+
+### Path Parameters
+
+| Parameter | Type    | Required | Deskripsi            |
+|-----------|---------|----------|----------------------|
+| `id`      | integer | ✅       | ID anonymous capsule |
+
+### Response `200 OK`
+
+```json
+{
+  "success": true,
+  "message": "Anonymous capsule retrieved.",
+  "data": {
+    "id": 15,
+    "user_id": 3,
+    "emoticons_id": 1,
+    "title": "",
+    "content": "Hari ini akhirnya berhasil menyelesaikan tugas yang sudah lama tertunda!",
+    "emoticon": {
+      "id": 1,
+      "name": "😊 Happy"
+    },
+    "images": [],
+    "likes_count": 4,
+    "is_liked": false
+  }
 }
 ```

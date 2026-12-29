@@ -6,6 +6,7 @@ import {
 } from "../../utils/response.js";
 import {
   getAllAnonymousCapsulesService,
+  getAnonymousCapsuleByIdService,
   toggleLikeService,
   listEmoticonsService,
   createAnonymousCapsuleService,
@@ -17,6 +18,21 @@ export async function getAllAnonymousCapsules(req, res) {
   try {
     const data = await getAllAnonymousCapsulesService(req.query, req.user?.id);
     return successResponse(res, "Anonymous capsules retrieved.", data);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
+// GET /anonymous-capsule/:id
+export async function getAnonymousCapsuleById(req, res) {
+  if (!handleValidation(req, res)) return;
+  try {
+    const data = await getAnonymousCapsuleByIdService(
+      req.params.id,
+      req.user?.id
+    );
+    return successResponse(res, "Anonymous capsule retrieved.", data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
     return serverErrorResponse(res, err);

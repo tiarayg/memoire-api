@@ -8,9 +8,8 @@ export const createAnonymousCapsuleValidator = [
     .isInt({ min: 1 })
     .withMessage("emoticon_id must be a positive integer."),
   body("title")
+    .optional({ nullable: true })
     .trim()
-    .notEmpty()
-    .withMessage("title is required.")
     .isLength({ max: 255 })
     .withMessage("title must not exceed 255 characters."),
   body("content")
@@ -26,6 +25,12 @@ export const toggleLikeValidator = [
   body("anonymous_capsule_id")
     .isInt({ min: 1 })
     .withMessage("anonymous_capsule_id must be a positive integer."),
+];
+
+export const getAnonymousCapsuleByIdValidator = [
+  param("id")
+    .isInt({ min: 1 })
+    .withMessage("ID must be a positive integer."),
 ];
 
 export const deleteAnonymousCapsuleValidator = [
