@@ -68,6 +68,14 @@ export const addContentValidator = [
 ];
 
 export const confirmOpenValidator = [
+  param("id")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("Capsule ID must be a positive integer."),
+  body("capsule_user")
+    .optional()
+    .isInt({ min: 1 })
+    .withMessage("capsule_user must be a positive integer."),
   body("secret_key")
     .trim()
     .notEmpty()

@@ -1,4 +1,4 @@
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, or, ilike, desc, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../db/index.js";
@@ -13,15 +13,28 @@ import {
 import { parsePagination, paginatedData } from "../../utils/pagination.js";
 import { uploadManyToS3 } from "../../utils/s3helper.js";
 
-// ─── 1. GET /capsules (List capsules owned/joined by user) ───────────────────
+// ─── 1. GET /capsules (List capsules owned/joined by user, with optional ?search=) ──
 export async function listMyCapsulesService(userId, query) {
   const { page, limit, offset } = parsePagination(query, 10);
+  const search = query.search?.trim() || "";
+
+  const whereCondition = search
+    ? and(
+        eq(capsule_users.user_id, userId),
+        or(
+          ilike(capsules.name, `%${search}%`),
+          ilike(capsules.unique_id, `%${search}%`),
+          ilike(capsules.description, `%${search}%`)
+        )
+      )
+    : eq(capsule_users.user_id, userId);
 
   const [countResult, items] = await Promise.all([
     db
       .select({ count: sql`count(*)`.mapWith(Number) })
       .from(capsule_users)
-      .where(eq(capsule_users.user_id, userId)),
+      .innerJoin(capsules, eq(capsule_users.capsule_id, capsules.id))
+      .where(whereCondition),
     db
       .select({
         capsule_user_id: capsule_users.id,
@@ -54,8 +67,8 @@ export async function listMyCapsulesService(userId, query) {
       .from(capsule_users)
       .innerJoin(capsules, eq(capsule_users.capsule_id, capsules.id))
       .innerJoin(users, eq(capsules.created_by, users.id))
-      .where(eq(capsule_users.user_id, userId))
-      .orderBy(capsules.id)
+      .where(whereCondition)
+      .orderBy(desc(capsules.id))
       .limit(limit)
       .offset(offset),
   ]);

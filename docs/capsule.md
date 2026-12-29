@@ -15,10 +15,11 @@ Mengambil daftar seluruh time capsule yang dimiliki atau diikuti oleh user yang 
 
 ### Query Parameters
 
-| Parameter | Type   | Default | Deskripsi               |
-|-----------|--------|---------|-------------------------|
-| `page`    | number | `1`     | Nomor halaman           |
-| `limit`   | number | `10`    | Jumlah data per halaman |
+| Parameter | Type   | Default | Deskripsi                                                     |
+|-----------|--------|---------|---------------------------------------------------------------|
+| `page`    | number | `1`     | Nomor halaman                                                 |
+| `limit`   | number | `10`    | Jumlah data per halaman                                       |
+| `search`  | string | —       | Filter kata kunci pada `name`, `unique_id`, atau `description` |
 
 ### Headers
 
