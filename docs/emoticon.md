@@ -144,10 +144,11 @@ Update an existing emoticon's name.
 
 ### Error Responses
 
-| Status | Message             |
-|--------|---------------------|
-| `404`  | Emoticon not found. |
-| `422`  | Validation failed.  |
+| Status | Message                       |
+|--------|-------------------------------|
+| `404`  | Emoticon not found.           |
+| `409`  | Emoticon name already exists. |
+| `422`  | Validation failed.            |
 
 ---
 
@@ -172,10 +173,11 @@ Delete an emoticon by ID.
 
 ### Error Responses
 
-| Status | Message             |
-|--------|---------------------|
-| `404`  | Emoticon not found. |
-| `422`  | Validation failed.  |
+| Status | Message                                               |
+|--------|-------------------------------------------------------|
+| `404`  | Emoticon not found.                                   |
+| `409`  | Emoticon is currently in use and cannot be deleted.   |
+| `422`  | Validation failed.                                    |
 
 ---
 
