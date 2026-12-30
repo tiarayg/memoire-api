@@ -17,14 +17,26 @@ import { deleteManyFromS3, uploadManyToS3 } from "../../utils/s3helper.js";
 export async function listMyCapsulesService(userId, query) {
   const { page, limit, offset } = parsePagination(query, 10);
   const search = query.search?.trim() || "";
+  const capsuleType = query.capsule_type;
   const requestTime = new Date();
+
+  if (
+    capsuleType !== undefined &&
+    !["personal", "group"].includes(capsuleType)
+  ) {
+    throw {
+      status: 400,
+      message: "capsule_type must be personal or group.",
+    };
+  }
 
   const memberCondition = and(
     eq(capsule_users.user_id, userId),
     or(
       eq(capsules.capsule_type, "group"),
       eq(capsules.created_by, userId)
-    )
+    ),
+    capsuleType ? eq(capsules.capsule_type, capsuleType) : undefined
   );
   const whereCondition = search
     ? and(

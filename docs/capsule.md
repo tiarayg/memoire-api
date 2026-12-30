@@ -20,6 +20,7 @@ Mengambil daftar seluruh time capsule yang dimiliki atau diikuti user yang sedan
 |-----------|--------|---------|---------------------------------------------------------------|
 | `page`    | number | `1`     | Nomor halaman                                                 |
 | `limit`   | number | `10`    | Jumlah data per halaman                                       |
+| `capsule_type` | string | — | Filter jenis kapsul: `personal` atau `group` |
 | `search`  | string | —       | Filter kata kunci pada `name`, `unique_id`, atau `description` |
 
 ### Headers
