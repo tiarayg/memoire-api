@@ -11,7 +11,7 @@ Base URL: `/capsules` (juga dapat diakses via `/capsule`)
 
 ## 1. GET `/capsules`
 
-Mengambil daftar seluruh time capsule yang dimiliki atau diikuti oleh user yang sedang login (ditemukan berdasarkan relasi ke tabel `capsule_users`). Menampilkan informasi pembuat, status pembukaan (`is_open`), tanggal target buka (`date_open`), total anggota, serta status konfirmasi user saat ini (`is_confirm_to_open`).
+Mengambil daftar seluruh time capsule yang dimiliki atau diikuti user yang sedang login. Sebelum `date_open`, response hanya memuat kode join dan metadata umum; nama, deskripsi, dan identitas pembuat baru disertakan setelah waktu pembukaan tercapai. Pencarian nama/deskripsi juga hanya dilakukan setelah `date_open`.
 
 ### Query Parameters
 
@@ -41,16 +41,10 @@ Mengambil daftar seluruh time capsule yang dimiliki atau diikuti oleh user yang 
         "capsule": {
           "id": 10,
           "unique_id": "CAPS-A1B2C3D4",
-          "name": "Kapsul Kenangan Kampus 2024",
-          "description": "Kapsul memori masa-masa perjuangan skripsi bareng.",
           "date_open": "2026-12-31T23:59:59.000Z",
           "is_open": false,
-          "created_by": 1
-        },
-        "creator": {
-          "id": 1,
-          "name": "John Doe",
-          "email": "john@example.com"
+          "created_at": "2026-12-30T01:16:53.967Z",
+          "is_unlocked": false
         },
         "total_members": 4,
         "confirmed_members": 1
@@ -72,26 +66,16 @@ Mengambil daftar seluruh time capsule yang dimiliki atau diikuti oleh user yang 
 
 ## 2. POST `/capsules`
 
-Membuat capsule baru. Ketika capsule dibuat, user pembuat secara otomatis ditambahkan ke tabel `capsule_users` sebagai anggota pertama dengan status `is_confirm_to_open = false`.
+Membuat capsule baru. Server mencatat waktu pembuatan pada `created_at`. Ketika capsule dibuat, user pembuat secara otomatis ditambahkan ke tabel `capsule_users` sebagai anggota pertama dengan status `is_confirm_to_open = false`.
 
 ### Headers
 
 | Header          | Type   | Required | Contoh                         |
 |-----------------|--------|----------|--------------------------------|
 | `Authorization` | string | ✅       | `Bearer eyJhbGciOiJIUzI1Ni...` |
-| `Content-Type`  | string | ✅       | `application/json`             |
+| `Content-Type`  | string | ✅       | `application/json` tanpa lampiran atau `multipart/form-data` dengan lampiran |
 
 ### Request Body
-
-```json
-{
-  "name": "Kapsul Kenangan Kampus 2024",
-  "password": "PasswordKapsul123",
-  "description": "Kapsul memori masa-masa perjuangan skripsi bareng.",
-  "date_open": "2026-12-31T23:59:59.000Z",
-  "capsule_user_secret_key": "RahasiaPribadiJohn"
-}
-```
 
 | Field                     | Type     | Required | Deskripsi                                                       |
 |---------------------------|----------|----------|-----------------------------------------------------------------|
@@ -100,6 +84,13 @@ Membuat capsule baru. Ketika capsule dibuat, user pembuat secara otomatis ditamb
 | `description`             | string   | ❌       | Deskripsi atau catatan mengenai kapsul                          |
 | `date_open`               | datetime | ✅       | Waktu kapan kapsul bisa mulai dibuka (format ISO8601)           |
 | `capsule_user_secret_key` | string   | ✅       | Secret key pribadi pembuat untuk menyetujui pembukaan kapsul    |
+| `emoticon_id`             | integer  | ✅*      | Mood memory awal; wajib jika mengirim gambar                    |
+| `images`                  | file[]   | ❌       | Gambar memory awal (maksimal 5 file, 10 MB per file)             |
+
+`emoticon_id` dan `images` membuat memory awal sebagai bagian dari proses
+pembuatan capsule. Tidak ada endpoint untuk menambahkan atau mengubah memory
+setelah capsule dibuat. Jika gambar diberikan, `description` juga wajib dan
+digunakan sebagai isi memory awal.
 
 ### Response `201 Created`
 
@@ -110,11 +101,10 @@ Membuat capsule baru. Ketika capsule dibuat, user pembuat secara otomatis ditamb
   "data": {
     "id": 10,
     "unique_id": "CAPS-A1B2C3D4",
-    "name": "Kapsul Kenangan Kampus 2024",
-    "description": "Kapsul memori masa-masa perjuangan skripsi bareng.",
+    "created_at": "2026-12-30T01:16:53.967Z",
     "date_open": "2026-12-31T23:59:59.000Z",
     "is_open": false,
-    "created_by": 1,
+    "is_unlocked": false,
     "capsule_user": {
       "id": 1,
       "is_confirm_to_open": false
@@ -163,14 +153,15 @@ Bergabung ke dalam time capsule yang sudah ada menggunakan `capsule_unique_id` d
     "capsule": {
       "id": 10,
       "unique_id": "CAPS-A1B2C3D4",
-      "name": "Kapsul Kenangan Kampus 2024",
-      "description": "Kapsul memori masa-masa perjuangan skripsi bareng.",
+      "created_at": "2026-12-30T01:16:53.967Z",
       "date_open": "2026-12-31T23:59:59.000Z",
-      "is_open": false
+      "is_open": false,
+      "is_unlocked": false
     },
     "capsule_user": {
       "id": 2,
-      "is_confirm_to_open": false
+      "is_confirm_to_open": false,
+      "is_creator": false
     }
   }
 }
@@ -198,9 +189,8 @@ Bergabung ke dalam time capsule yang sudah ada menggunakan `capsule_unique_id` d
 
 ## 4. GET `/capsules/:id/contents`
 
-Melihat isi konten di dalam capsule.
-- **Jika `is_open == false`**: User **hanya bisa melihat konten miliknya sendiri** di dalam kapsul tersebut (konten anggota lain masih tersegel).
-- **Jika `is_open == true`**: User dapat **melihat semua konten** dari seluruh anggota yang ada di dalam kapsul tersebut.
+Melihat status capsule dan isinya. Sebelum `date_open`, response tidak memuat nama, deskripsi, judul, pesan, mood, author, maupun URL gambar; `contents` selalu berupa array kosong. Setelah waktu pembukaan tercapai (`is_unlocked: true`), API mengembalikan detail dan seluruh konten semua anggota. Pemeriksaan waktu dilakukan di backend.
+File gambar capsule lokal juga ditolak oleh server sampai `date_open` tercapai.
 
 ### Path Parameters
 
@@ -224,100 +214,24 @@ Melihat isi konten di dalam capsule.
     "capsule": {
       "id": 10,
       "unique_id": "CAPS-A1B2C3D4",
-      "name": "Kapsul Kenangan Kampus 2024",
-      "description": "Kapsul memori masa-masa perjuangan skripsi bareng.",
+      "created_at": "2026-12-30T01:16:53.967Z",
       "date_open": "2026-12-31T23:59:59.000Z",
-      "is_open": false
+      "is_open": false,
+      "is_unlocked": false
     },
     "membership": {
       "id": 1,
-      "is_confirm_to_open": false
+      "is_confirm_to_open": false,
+      "is_creator": true
     },
-    "contents": [
-      {
-        "id": 5,
-        "capsule_id": 10,
-        "user_id": 1,
-        "title": "Catatan Pertama di Kapsul",
-        "content": "Ini adalah memori yang saya simpan untuk masa depan.",
-        "author": {
-          "id": 1,
-          "name": "John Doe"
-        },
-        "emoticon": {
-          "id": 1,
-          "name": "😊 Happy"
-        },
-        "images": [
-          {
-            "id": 12,
-            "img_url": "https://bucket-name.s3.ap-southeast-1.amazonaws.com/capsules/uuid-img.jpg"
-          }
-        ]
-      }
-    ]
+    "contents": []
   }
 }
 ```
 
 ---
 
-## 5. POST `/capsules/:id/contents`
-
-Menambahkan konten memori ke dalam time capsule. Menggunakan format **`multipart/form-data`**. Jika file gambar disertakan pada field `images`, gambar akan otomatis diunggah ke AWS S3 via `s3helper.js` dan URL publiknya disimpan ke tabel `capsule_content_images`.
-
-### Path Parameters
-
-| Parameter | Type    | Required | Deskripsi  |
-|-----------|---------|----------|------------|
-| `id`      | integer | ✅       | ID Capsule |
-
-### Headers
-
-| Header          | Type   | Required | Contoh                         |
-|-----------------|--------|----------|--------------------------------|
-| `Authorization` | string | ✅       | `Bearer eyJhbGciOiJIUzI1Ni...` |
-| `Content-Type`  | string | ✅       | `multipart/form-data`          |
-
-### Form-Data Body
-
-| Field         | Type    | Required | Deskripsi                                        |
-|---------------|---------|----------|--------------------------------------------------|
-| `emoticon_id` | integer | ✅       | ID emoticon / mood penanda konten                |
-| `title`       | string  | ✅       | Judul konten (maks. 255 karakter)                |
-| `content`     | string  | ✅       | Isi memori/pesan                                 |
-| `images`      | file[]  | ❌       | File foto/gambar (bisa multiple, max 5 file, 10MB/file) |
-
-### Response `201 Created`
-
-```json
-{
-  "success": true,
-  "message": "Capsule content added successfully.",
-  "data": {
-    "id": 6,
-    "capsule_id": 10,
-    "user_id": 1,
-    "emoticon_id": 1,
-    "title": "Foto Hari Kelulusan",
-    "content": "Momen tak terlupakan bersama teman-teman seperjuangan.",
-    "emoticon": {
-      "id": 1,
-      "name": "😊 Happy"
-    },
-    "images": [
-      {
-        "id": 13,
-        "img_url": "https://bucket-name.s3.ap-southeast-1.amazonaws.com/capsules/kelulusan.jpg"
-      }
-    ]
-  }
-}
-```
-
----
-
-## 6. POST `/capsules/confirm-open` (atau `/capsules/:id/confirm-open`)
+## 5. POST `/capsules/confirm-open` (atau `/capsules/:id/confirm-open`)
 
 Menyetujui pembukaan time capsule.
 **Aturan Bisnis & Validasi:**
@@ -409,3 +323,26 @@ Menyetujui pembukaan time capsule.
   "message": "Capsule is already opened."
 }
 ```
+
+---
+
+## Pengelolaan capsule
+
+Capsule baru menyimpan `created_at`. Capsule yang sudah ada sebelum migrasi tidak
+memiliki tanggal pembuatan yang dapat dipulihkan; nilainya tetap `null` dan API
+tidak mengarang tanggal untuk data lama.
+
+Sinkronkan schema dari folder `memoire-api` dengan `npm run db:push`.
+
+### DELETE `/capsules/:id`
+
+Hanya pembuat capsule yang dapat menghapusnya. Penghapusan menghapus capsule,
+keanggotaan, memory, serta lampiran memory.
+
+### DELETE `/capsules/:id/membership`
+
+Anggota selain pembuat dapat keluar dari capsule. Memory yang sudah disimpan
+anggota tersebut tetap berada di dalam capsule.
+
+Kedua endpoint mengembalikan `403` jika pengguna tidak memiliki hak yang sesuai
+dan `404` jika capsule tidak ditemukan.

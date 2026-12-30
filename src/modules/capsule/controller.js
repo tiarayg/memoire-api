@@ -9,8 +9,9 @@ import {
   createCapsuleService,
   joinCapsuleService,
   getCapsuleContentsService,
-  addCapsuleContentService,
   confirmOpenCapsuleService,
+  deleteCapsuleService,
+  leaveCapsuleService,
 } from "./service.js";
 
 // GET /capsules (List capsules milik user)
@@ -28,7 +29,7 @@ export async function listMyCapsules(req, res) {
 export async function createCapsule(req, res) {
   if (!handleValidation(req, res)) return;
   try {
-    const data = await createCapsuleService(req.user.id, req.body);
+    const data = await createCapsuleService(req.user.id, req.body, req.files);
     return successResponse(res, "Capsule created successfully.", data, 201);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
@@ -48,29 +49,12 @@ export async function joinCapsule(req, res) {
   }
 }
 
-// GET /capsules/:id/contents (Lihat contents: jika is_open=false hanya milik sendiri, jika true lihat semua)
+// GET /capsules/:id/contents (Konten hanya tersedia setelah date_open)
 export async function getCapsuleContents(req, res) {
   if (!handleValidation(req, res)) return;
   try {
     const data = await getCapsuleContentsService(req.user.id, req.params.id);
     return successResponse(res, "Capsule contents retrieved successfully.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
-
-// POST /capsules/:id/contents (Menambah capsule content + S3 upload)
-export async function addCapsuleContent(req, res) {
-  if (!handleValidation(req, res)) return;
-  try {
-    const data = await addCapsuleContentService(
-      req.user.id,
-      req.params.id,
-      req.body,
-      req.files
-    );
-    return successResponse(res, "Capsule content added successfully.", data, 201);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
     return serverErrorResponse(res, err);
@@ -87,6 +71,30 @@ export async function confirmOpenCapsule(req, res) {
       req.body
     );
     return successResponse(res, data.message, data);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
+// DELETE /capsules/:id
+export async function deleteCapsule(req, res) {
+  if (!handleValidation(req, res)) return;
+  try {
+    const data = await deleteCapsuleService(req.user.id, req.params.id);
+    return successResponse(res, "Capsule deleted successfully.", data);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
+// DELETE /capsules/:id/membership
+export async function leaveCapsule(req, res) {
+  if (!handleValidation(req, res)) return;
+  try {
+    const data = await leaveCapsuleService(req.user.id, req.params.id);
+    return successResponse(res, "You left the capsule successfully.", data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
     return serverErrorResponse(res, err);

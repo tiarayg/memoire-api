@@ -25,6 +25,21 @@ export const createCapsuleValidator = [
     .trim()
     .notEmpty()
     .withMessage("capsule_user_secret_key is required."),
+  body("description").custom((value, { req }) => {
+    if (req.files?.length > 0 && !String(value ?? "").trim()) {
+      throw new Error("description is required when adding initial images.");
+    }
+    return true;
+  }),
+  body("emoticon_id").custom((value, { req }) => {
+    if (
+      req.files?.length > 0 &&
+      (!value || !Number.isInteger(Number(value)) || Number(value) < 1)
+    ) {
+      throw new Error("emoticon_id is required when adding initial images.");
+    }
+    return true;
+  }),
 ];
 
 export const joinCapsuleValidator = [
@@ -46,25 +61,6 @@ export const getContentsValidator = [
   param("id")
     .isInt({ min: 1 })
     .withMessage("Capsule ID must be a positive integer."),
-];
-
-export const addContentValidator = [
-  param("id")
-    .isInt({ min: 1 })
-    .withMessage("Capsule ID must be a positive integer."),
-  body("emoticon_id")
-    .isInt({ min: 1 })
-    .withMessage("emoticon_id must be a positive integer."),
-  body("title")
-    .trim()
-    .notEmpty()
-    .withMessage("title is required.")
-    .isLength({ max: 255 })
-    .withMessage("title must not exceed 255 characters."),
-  body("content")
-    .trim()
-    .notEmpty()
-    .withMessage("content is required."),
 ];
 
 export const confirmOpenValidator = [

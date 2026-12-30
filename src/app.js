@@ -7,6 +7,7 @@ import authRouter from "./modules/auth/route.js";
 import emoticonRouter from "./modules/emoticon/route.js";
 import anonymousCapsuleRouter from "./modules/anonymous-capsule/route.js";
 import capsuleRouter from "./modules/capsule/route.js";
+import { capsuleUploadAccessMiddleware } from "./modules/capsule/uploadMiddleware.js";
 import { errorResponse } from "./utils/response.js";
 
 const app = express();
@@ -15,6 +16,7 @@ app.use(cors());
 app.use(morgan("dev"));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use("/uploads/capsules", capsuleUploadAccessMiddleware);
 app.use("/uploads", express.static(path.resolve("uploads")));
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
