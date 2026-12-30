@@ -80,6 +80,7 @@ export const capsules = pgTable("capsules", {
     .references(() => users.id),
   name: varchar("name", { length: 255 }).notNull(),
   description: text("description"),
+  capsule_type: varchar("capsule_type", { length: 20 }).notNull().default("group"),
   created_at: timestamp("created_at", { withTimezone: true }),
   date_open: timestamp("date_open").notNull(),
   is_open: boolean("is_open").default(false).notNull(),

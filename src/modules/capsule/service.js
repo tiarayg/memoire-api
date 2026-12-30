@@ -19,9 +19,16 @@ export async function listMyCapsulesService(userId, query) {
   const search = query.search?.trim() || "";
   const requestTime = new Date();
 
+  const memberCondition = and(
+    eq(capsule_users.user_id, userId),
+    or(
+      eq(capsules.capsule_type, "group"),
+      eq(capsules.created_by, userId)
+    )
+  );
   const whereCondition = search
     ? and(
-        eq(capsule_users.user_id, userId),
+        memberCondition,
         or(
           ilike(capsules.unique_id, `%${search}%`),
           and(
@@ -33,7 +40,7 @@ export async function listMyCapsulesService(userId, query) {
           )
         )
       )
-    : eq(capsule_users.user_id, userId);
+    : memberCondition;
 
   const [countResult, items] = await Promise.all([
     db
@@ -48,6 +55,7 @@ export async function listMyCapsulesService(userId, query) {
         capsule: {
           id: capsules.id,
           unique_id: capsules.unique_id,
+          capsule_type: capsules.capsule_type,
           name: capsules.name,
           description: capsules.description,
           created_at: capsules.created_at,
@@ -87,7 +95,12 @@ export async function listMyCapsulesService(userId, query) {
     if (isUnlocked) {
       return {
         ...item,
-        capsule: { ...item.capsule, is_unlocked: true },
+        capsule: {
+          ...item.capsule,
+          is_open:
+            item.capsule.capsule_type === "personal" || item.capsule.is_open,
+          is_unlocked: true,
+        },
       };
     }
 
@@ -107,16 +120,37 @@ export async function listMyCapsulesService(userId, query) {
 
 // ─── 2. POST /capsules (Create capsule + auto insert to capsule_users) ────────
 export async function createCapsuleService(userId, body, files = []) {
-  const { password, name, description, date_open, capsule_user_secret_key } = body;
+  const {
+    password,
+    name,
+    description,
+    date_open,
+    capsule_user_secret_key,
+  } = body;
+  const capsuleType = body.capsule_type || "group";
+
+  if (!["personal", "group"].includes(capsuleType)) {
+    throw { status: 400, message: "Invalid capsule type." };
+  }
+  if (capsuleType === "group" && String(password || "").trim().length < 4) {
+    throw {
+      status: 400,
+      message: "Capsule password must be at least 4 characters.",
+    };
+  }
 
   // Generate unique_id (misal: CAPS-8CHARS)
   const unique_id = `CAPS-${uuidv4().replace(/-/g, "").substring(0, 8).toUpperCase()}`;
 
   // Hash capsule password
-  const hashedPassword = await bcrypt.hash(password, 10);
+  const capsulePassword =
+    capsuleType === "group" ? password.trim() : uuidv4();
+  const hashedPassword = await bcrypt.hash(capsulePassword, 10);
 
   // Hash creator secret key
-  const hashedSecretKey = await bcrypt.hash(capsule_user_secret_key, 10);
+  const memberSecretKey =
+    capsuleType === "group" ? capsule_user_secret_key.trim() : uuidv4();
+  const hashedSecretKey = await bcrypt.hash(memberSecretKey, 10);
 
   let initialEmoticon = null;
   if (files.length > 0) {
@@ -145,6 +179,7 @@ export async function createCapsuleService(userId, body, files = []) {
           created_by: userId,
           name: name.trim(),
           description: description ? description.trim() : null,
+          capsule_type: capsuleType,
           created_at: new Date(),
           date_open: new Date(date_open),
           is_open: false,
@@ -157,7 +192,7 @@ export async function createCapsuleService(userId, body, files = []) {
           capsule_id: newCapsule.id,
           user_id: userId,
           secret_key: hashedSecretKey,
-          is_confirm_to_open: false,
+          is_confirm_to_open: capsuleType === "personal",
         })
         .returning();
 
@@ -200,9 +235,12 @@ export async function createCapsuleService(userId, body, files = []) {
   return {
     id: newCapsule.id,
     unique_id: newCapsule.unique_id,
+    capsule_type: newCapsule.capsule_type,
     created_at: newCapsule.created_at,
     date_open: newCapsule.date_open,
-    is_open: newCapsule.is_open && isUnlocked,
+    is_open:
+      isUnlocked &&
+      (newCapsule.capsule_type === "personal" || newCapsule.is_open),
     is_unlocked: isUnlocked,
     capsule_user: {
       id: newCapsuleUser.id,
@@ -224,6 +262,10 @@ export async function joinCapsuleService(userId, body) {
 
   if (!capsule) {
     throw { status: 404, message: "Capsule not found." };
+  }
+
+  if (capsule.capsule_type !== "group") {
+    throw { status: 400, message: "Personal capsules cannot be joined." };
   }
 
   // Verifikasi capsule password
@@ -268,9 +310,12 @@ export async function joinCapsuleService(userId, body) {
     capsule: {
       id: capsule.id,
       unique_id: capsule.unique_id,
+      capsule_type: capsule.capsule_type,
       created_at: capsule.created_at,
       date_open: capsule.date_open,
-      is_open: capsule.is_open && isUnlocked,
+      is_open:
+        isUnlocked &&
+        (capsule.capsule_type === "personal" || capsule.is_open),
       is_unlocked: isUnlocked,
       ...(isUnlocked && {
         name: capsule.name,
@@ -319,6 +364,16 @@ export async function getCapsuleContentsService(userId, capsuleId) {
     };
   }
 
+  if (
+    capsule.capsule_type === "personal" &&
+    Number(capsule.created_by) !== Number(userId)
+  ) {
+    throw {
+      status: 403,
+      message: "Access denied. You are not the owner of this personal capsule.",
+    };
+  }
+
   const isUnlocked = Date.now() >= new Date(capsule.date_open).getTime();
   let contents = [];
   if (isUnlocked) {
@@ -356,9 +411,12 @@ export async function getCapsuleContentsService(userId, capsuleId) {
   const safeCapsule = {
     id: capsule.id,
     unique_id: capsule.unique_id,
+    capsule_type: capsule.capsule_type,
     created_at: capsule.created_at,
     date_open: capsule.date_open,
-    is_open: capsule.is_open && isUnlocked,
+    is_open:
+      isUnlocked &&
+      (capsule.capsule_type === "personal" || capsule.is_open),
     is_unlocked: isUnlocked,
     ...(isUnlocked && {
       name: capsule.name,
@@ -448,6 +506,27 @@ export async function confirmOpenCapsuleService(userId, paramId, body) {
 
   if (!capsule) {
     throw { status: 404, message: "Capsule not found." };
+  }
+
+  if (capsule.capsule_type === "personal") {
+    throw {
+      status: 400,
+      message: "Personal capsules do not require opening confirmation.",
+    };
+  }
+
+  if (
+    capsule.capsule_type === "personal" &&
+    Number(capsule.created_by) !== Number(userId)
+  ) {
+    throw {
+      status: 403,
+      message: "Access denied. You are not the owner of this personal capsule.",
+    };
+  }
+
+  if (!secret_key?.trim()) {
+    throw { status: 400, message: "Secret key is required." };
   }
 
   // Aturan 1: is_open harus masih false
@@ -576,6 +655,7 @@ export async function leaveCapsuleService(userId, capsuleId) {
     .select({
       id: capsules.id,
       created_by: capsules.created_by,
+      capsule_type: capsules.capsule_type,
     })
     .from(capsules)
     .where(eq(capsules.id, cId))
@@ -589,6 +669,13 @@ export async function leaveCapsuleService(userId, capsuleId) {
     throw {
       status: 403,
       message: "The capsule creator cannot leave. Delete the capsule instead.",
+    };
+  }
+
+  if (capsule.capsule_type === "personal") {
+    throw {
+      status: 403,
+      message: "Personal capsules cannot be left by other users.",
     };
   }
 

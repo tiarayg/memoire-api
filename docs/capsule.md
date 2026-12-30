@@ -6,6 +6,7 @@ Base URL: `/capsules` (juga dapat diakses via `/capsule`)
 > Seluruh endpoint pada modul ini dilindungi oleh **`auth_middleware.js`**.
 > Sertakan header `Authorization: Bearer <token>` pada setiap request.
 > Request tanpa token atau dengan token yang tidak valid/kedaluwarsa akan menerima respon `401 Unauthorized`.
+> Setelah update, jalankan `npm run db:push` di `memoire-api`. Kolom `capsule_type` memiliki default `group`, sehingga capsule lama tetap berfungsi sebagai Group Capsule.
 
 ---
 
@@ -41,6 +42,7 @@ Mengambil daftar seluruh time capsule yang dimiliki atau diikuti user yang sedan
         "capsule": {
           "id": 10,
           "unique_id": "CAPS-A1B2C3D4",
+          "capsule_type": "group",
           "date_open": "2026-12-31T23:59:59.000Z",
           "is_open": false,
           "created_at": "2026-12-30T01:16:53.967Z",
@@ -66,7 +68,8 @@ Mengambil daftar seluruh time capsule yang dimiliki atau diikuti user yang sedan
 
 ## 2. POST `/capsules`
 
-Membuat capsule baru. Server mencatat waktu pembuatan pada `created_at`. Ketika capsule dibuat, user pembuat secara otomatis ditambahkan ke tabel `capsule_users` sebagai anggota pertama dengan status `is_confirm_to_open = false`.
+Membuat Personal atau Group Capsule. Jika `capsule_type` tidak dikirim, server mempertahankan kompatibilitas dengan menetapkan `group`. Capsule lama juga tetap bertipe `group`. Server mencatat waktu pembuatan pada `created_at`; pembuat otomatis ditambahkan sebagai anggota pertama. Personal Capsule hanya dapat diakses pembuat dan tidak dapat di-join. Group Capsule dapat diikuti menggunakan ID + password.
+Personal Capsule tidak memerlukan password atau kunci rahasia; capsule terbuka otomatis saat `date_open`. Group Capsule tetap menggunakan password join dan konfirmasi kunci rahasia dari anggota.
 
 ### Headers
 
@@ -79,11 +82,12 @@ Membuat capsule baru. Server mencatat waktu pembuatan pada `created_at`. Ketika 
 
 | Field                     | Type     | Required | Deskripsi                                                       |
 |---------------------------|----------|----------|-----------------------------------------------------------------|
+| `capsule_type`            | string   | ❌       | `personal` atau `group`; default `group` untuk request lama     |
 | `name`                    | string   | ✅       | Nama kapsul (maks. 255 karakter)                                |
-| `password`                | string   | ✅       | Password untuk join kapsul (min. 4 karakter, dienkripsi)        |
+| `password`                | string   | Group    | Password join Group Capsule (min. 4 karakter, di-hash). Untuk Personal Capsule dibuat acak di server. |
 | `description`             | string   | ❌       | Deskripsi atau catatan mengenai kapsul                          |
 | `date_open`               | datetime | ✅       | Waktu kapan kapsul bisa mulai dibuka (format ISO8601)           |
-| `capsule_user_secret_key` | string   | ✅       | Secret key pribadi pembuat untuk menyetujui pembukaan kapsul    |
+| `capsule_user_secret_key` | string   | Group    | Kunci rahasia pembuat untuk konfirmasi pembukaan Group Capsule  |
 | `emoticon_id`             | integer  | ✅*      | Mood memory awal; wajib jika mengirim gambar                    |
 | `images`                  | file[]   | ❌       | Gambar memory awal (maksimal 5 file, 10 MB per file)             |
 
@@ -101,6 +105,7 @@ digunakan sebagai isi memory awal.
   "data": {
     "id": 10,
     "unique_id": "CAPS-A1B2C3D4",
+    "capsule_type": "group",
     "created_at": "2026-12-30T01:16:53.967Z",
     "date_open": "2026-12-31T23:59:59.000Z",
     "is_open": false,
@@ -117,7 +122,7 @@ digunakan sebagai isi memory awal.
 
 ## 3. POST `/capsules/join`
 
-Bergabung ke dalam time capsule yang sudah ada menggunakan `capsule_unique_id` dan `capsule_password`. User akan mendaftarkan `capsule_user_secret_key` pribadi yang nantinya dipakai untuk menyetujui pembukaan kapsul setelah melewati `date_open`.
+Bergabung ke Group Capsule menggunakan `capsule_unique_id` dan `capsule_password`. Personal Capsule tidak dapat di-join. User yang berhasil bergabung akan menjadi penerima dan hanya melihat isi setelah `date_open`. User mendaftarkan `capsule_user_secret_key` pribadi untuk menyetujui pembukaan kapsul.
 
 ### Headers
 
@@ -153,6 +158,7 @@ Bergabung ke dalam time capsule yang sudah ada menggunakan `capsule_unique_id` d
     "capsule": {
       "id": 10,
       "unique_id": "CAPS-A1B2C3D4",
+      "capsule_type": "group",
       "created_at": "2026-12-30T01:16:53.967Z",
       "date_open": "2026-12-31T23:59:59.000Z",
       "is_open": false,
@@ -176,6 +182,15 @@ Bergabung ke dalam time capsule yang sudah ada menggunakan `capsule_unique_id` d
 }
 ```
 
+### Response `400 Bad Request` (Personal Capsule)
+
+```json
+{
+  "success": false,
+  "message": "Personal capsules cannot be joined."
+}
+```
+
 ### Response `409 Conflict` (Sudah Pernah Join)
 
 ```json
@@ -189,7 +204,7 @@ Bergabung ke dalam time capsule yang sudah ada menggunakan `capsule_unique_id` d
 
 ## 4. GET `/capsules/:id/contents`
 
-Melihat status capsule dan isinya. Sebelum `date_open`, response tidak memuat nama, deskripsi, judul, pesan, mood, author, maupun URL gambar; `contents` selalu berupa array kosong. Setelah waktu pembukaan tercapai (`is_unlocked: true`), API mengembalikan detail dan seluruh konten semua anggota. Pemeriksaan waktu dilakukan di backend.
+Melihat status capsule dan isinya. Personal Capsule hanya dapat diakses pemiliknya. Sebelum `date_open`, response tidak memuat nama, deskripsi, judul, pesan, mood, author, maupun URL gambar; `contents` selalu berupa array kosong. Setelah waktu pembukaan tercapai (`is_unlocked: true`), API mengembalikan detail dan konten yang dibuat creator. Pemeriksaan waktu dan akses dilakukan di backend.
 File gambar capsule lokal juga ditolak oleh server sampai `date_open` tercapai.
 
 ### Path Parameters
@@ -214,6 +229,7 @@ File gambar capsule lokal juga ditolak oleh server sampai `date_open` tercapai.
     "capsule": {
       "id": 10,
       "unique_id": "CAPS-A1B2C3D4",
+      "capsule_type": "group",
       "created_at": "2026-12-30T01:16:53.967Z",
       "date_open": "2026-12-31T23:59:59.000Z",
       "is_open": false,
