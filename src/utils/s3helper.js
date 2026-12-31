@@ -1,6 +1,7 @@
 import {
   S3Client,
   PutObjectCommand,
+  GetObjectCommand,
   DeleteObjectCommand,
 } from "@aws-sdk/client-s3";
 import { v4 as uuidv4 } from "uuid";
@@ -9,7 +10,7 @@ import fs from "fs/promises";
 
 const UPLOADS_ROOT = path.resolve("uploads");
 
-function isS3Configured() {
+export function isS3Configured() {
   const { AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_S3_BUCKET } =
     process.env;
   if (!AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY || !AWS_S3_BUCKET) {
@@ -69,11 +70,55 @@ function extractLocalUploadRelativePath(urlOrKey) {
   return null;
 }
 
+function extractS3Key(urlOrKey) {
+  if (!urlOrKey || typeof urlOrKey !== "string") return null;
+  if (urlOrKey.startsWith("https://") || urlOrKey.startsWith("http://")) {
+    try {
+      return new URL(urlOrKey).pathname.replace(/^\/+/, "");
+    } catch {
+      return null;
+    }
+  }
+  return urlOrKey.replace(/^\/+/, "");
+}
+
 /**
- * Upload a single file buffer to S3, or save locally under /uploads when S3 credentials are not configured.
+ * Generate a short-lived presigned GET URL for a private S3 object.
+ * Requires @aws-sdk/s3-request-presigner when AWS S3 credentials are enabled.
+ */
+export async function getPresignedS3GetUrl(urlOrKey, expiresInSeconds = 300) {
+  if (!urlOrKey || !isS3Configured()) return urlOrKey;
+  const key = extractS3Key(urlOrKey);
+  if (!key) return urlOrKey;
+
+  let getSignedUrl;
+  try {
+    ({ getSignedUrl } = await import("@aws-sdk/s3-request-presigner"));
+  } catch {
+    console.warn(
+      "[S3 Presign] Install @aws-sdk/s3-request-presigner to generate presigned URLs for private S3 capsule images."
+    );
+    return urlOrKey;
+  }
+
+  const command = new GetObjectCommand({
+    Bucket: process.env.AWS_S3_BUCKET,
+    Key: key,
+  });
+
+  const ttl =
+    Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
+      ? Math.floor(expiresInSeconds)
+      : 300;
+  return getSignedUrl(getS3Client(), command, { expiresIn: ttl });
+}
+
+/**
+ * Upload a single file buffer to S3 (keep bucket private with Block Public Access enabled),
+ * or save locally under /uploads when S3 credentials are not configured.
  * @param {Express.Multer.File} file  - Multer file object
  * @param {string} folder             - Destination folder inside the bucket / uploads dir (e.g. "capsules")
- * @returns {Promise<string>}         - Public URL of the uploaded file
+ * @returns {Promise<string>}         - Storage URL of the uploaded file
  */
 export async function uploadToS3(file, folder = "uploads") {
   const safeFolder = sanitizeFolder(folder);

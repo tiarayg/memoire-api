@@ -22,6 +22,7 @@ import {
 import { parsePagination, paginatedData } from "../../utils/pagination.js";
 import { deleteManyFromS3, uploadManyToS3 } from "../../utils/s3helper.js";
 import { canJoinCapsule, isCapsuleOpenAt } from "./lifecycle.js";
+import { signCapsuleContentsImages } from "./mediaAccess.js";
 
 // ─── 1. GET /capsules (List capsules owned/joined by user, with optional ?search=) ──
 export async function listMyCapsulesService(userId, query) {
@@ -401,6 +402,8 @@ export async function getCapsuleDraftService(userId, capsuleId) {
     .where(eq(capsule_contents.capsule_id, capsule.id))
     .orderBy(capsule_contents.id);
 
+  const signedContents = await signCapsuleContentsImages(contents, userId);
+
   return {
     capsule: {
       id: capsule.id,
@@ -410,7 +413,7 @@ export async function getCapsuleDraftService(userId, capsuleId) {
       created_at: capsule.created_at,
       date_open: capsule.date_open,
     },
-    contents,
+    contents: signedContents,
   };
 }
 
@@ -935,13 +938,17 @@ export async function getCapsuleContentsService(userId, capsuleId) {
     }),
   };
 
+  const signedContents = isUnlocked
+    ? await signCapsuleContentsImages(contents, userId)
+    : [];
+
   return {
     capsule: safeCapsule,
     membership: {
       id: membership.id,
       is_creator: Number(capsule.created_by) === Number(userId),
     },
-    contents,
+    contents: signedContents,
   };
 }
 
