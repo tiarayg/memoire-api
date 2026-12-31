@@ -49,7 +49,7 @@ export async function joinCapsule(req, res) {
   }
 }
 
-// GET /capsules/:id/contents (Konten hanya tersedia setelah date_open)
+// GET /capsules/:id/contents (Group contents require all-member confirmation)
 export async function getCapsuleContents(req, res) {
   if (!handleValidation(req, res)) return;
   try {

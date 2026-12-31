@@ -11,7 +11,11 @@ export async function capsuleUploadAccessMiddleware(req, res, next) {
   if (!fileName) return res.sendStatus(404);
 
   const [image] = await db
-    .select({ date_open: capsules.date_open })
+    .select({
+      date_open: capsules.date_open,
+      capsule_type: capsules.capsule_type,
+      is_open: capsules.is_open,
+    })
     .from(capsule_content_images)
     .innerJoin(
       capsule_contents,
@@ -27,7 +31,12 @@ export async function capsuleUploadAccessMiddleware(req, res, next) {
     .limit(1);
 
   const openingTime = image ? new Date(image.date_open).getTime() : NaN;
-  if (!Number.isFinite(openingTime) || Date.now() < openingTime) {
+  const dateReached = Number.isFinite(openingTime) && Date.now() >= openingTime;
+  const isUnlocked =
+    dateReached &&
+    image &&
+    (image.capsule_type === "personal" || image.is_open);
+  if (!isUnlocked) {
     return res.sendStatus(404);
   }
 

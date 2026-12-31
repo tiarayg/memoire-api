@@ -12,7 +12,7 @@ Base URL: `/capsules` (juga dapat diakses via `/capsule`)
 
 ## 1. GET `/capsules`
 
-Mengambil daftar seluruh time capsule yang dimiliki atau diikuti user yang sedang login. Sebelum `date_open`, response hanya memuat kode join dan metadata umum; nama, deskripsi, dan identitas pembuat baru disertakan setelah waktu pembukaan tercapai. Pencarian nama/deskripsi juga hanya dilakukan setelah `date_open`.
+Mengambil daftar seluruh time capsule yang dimiliki atau diikuti user yang sedang login. Sebelum isi capsule benar-benar dapat dibuka, response hanya memuat kode join dan metadata umum. Personal Capsule terbuka saat `date_open`; Group Capsule tetap menyembunyikan nama, deskripsi, dan identitas pembuat sampai tanggal tercapai **dan** seluruh anggota mengonfirmasi sehingga `is_open` bernilai `true`. Pencarian nama/deskripsi mengikuti aturan pembukaan yang sama.
 
 ### Query Parameters
 
@@ -123,7 +123,7 @@ digunakan sebagai isi memory awal.
 
 ## 3. POST `/capsules/join`
 
-Bergabung ke Group Capsule menggunakan `capsule_unique_id` dan `capsule_password`. Personal Capsule tidak dapat di-join. User yang berhasil bergabung akan menjadi penerima dan hanya melihat isi setelah `date_open`. User mendaftarkan `capsule_user_secret_key` pribadi untuk menyetujui pembukaan kapsul.
+Bergabung ke Group Capsule menggunakan `capsule_unique_id` dan `capsule_password`. Personal Capsule tidak dapat di-join. User yang berhasil bergabung akan menjadi penerima. Setelah `date_open`, anggota harus mengonfirmasi dengan `capsule_user_secret_key`; isi capsule baru terlihat setelah seluruh anggota mengonfirmasi dan capsule menjadi terbuka.
 
 ### Headers
 
@@ -205,8 +205,8 @@ Bergabung ke Group Capsule menggunakan `capsule_unique_id` dan `capsule_password
 
 ## 4. GET `/capsules/:id/contents`
 
-Melihat status capsule dan isinya. Personal Capsule hanya dapat diakses pemiliknya. Sebelum `date_open`, response tidak memuat nama, deskripsi, judul, pesan, mood, author, maupun URL gambar; `contents` selalu berupa array kosong. Setelah waktu pembukaan tercapai (`is_unlocked: true`), API mengembalikan detail dan konten yang dibuat creator. Pemeriksaan waktu dan akses dilakukan di backend.
-File gambar capsule lokal juga ditolak oleh server sampai `date_open` tercapai.
+Melihat status capsule dan isinya. Personal Capsule hanya dapat diakses pemiliknya. Sampai isi benar-benar terbuka, response tidak memuat nama, deskripsi, judul, pesan, mood, author, maupun URL gambar; `contents` selalu berupa array kosong. Personal Capsule terbuka otomatis saat `date_open`. Group Capsule hanya mengembalikan konten setelah `date_open` tercapai dan seluruh anggota mengonfirmasi (`is_open: true`, `is_unlocked: true`). Jadi status siap dikonfirmasi (`Ready to Open`) tidak membuka isi. Pemeriksaan waktu dan status pembukaan dilakukan di backend.
+File gambar capsule lokal juga ditolak oleh server sampai kondisi pembukaan untuk jenis capsule tersebut terpenuhi.
 
 ### Path Parameters
 

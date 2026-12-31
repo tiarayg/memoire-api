@@ -46,6 +46,10 @@ export async function listMyCapsulesService(userId, query) {
           and(
             lte(capsules.date_open, requestTime),
             or(
+              eq(capsules.capsule_type, "personal"),
+              eq(capsules.is_open, true)
+            ),
+            or(
               ilike(capsules.name, `%${search}%`),
               ilike(capsules.description, `%${search}%`)
             )
@@ -102,8 +106,11 @@ export async function listMyCapsulesService(userId, query) {
 
   const total = countResult[0]?.count ?? 0;
   const safeItems = items.map((item) => {
-    const isUnlocked =
+    const dateReached =
       requestTime.getTime() >= new Date(item.capsule.date_open).getTime();
+    const isUnlocked =
+      dateReached &&
+      (item.capsule.capsule_type === "personal" || item.capsule.is_open);
     if (isUnlocked) {
       return {
         ...item,
@@ -242,7 +249,10 @@ export async function createCapsuleService(userId, body, files = []) {
   }
 
   const { capsule: newCapsule, membership: newCapsuleUser } = created;
-  const isUnlocked = Date.now() >= new Date(newCapsule.date_open).getTime();
+  const dateReached = Date.now() >= new Date(newCapsule.date_open).getTime();
+  const isUnlocked =
+    dateReached &&
+    (newCapsule.capsule_type === "personal" || newCapsule.is_open);
 
   return {
     id: newCapsule.id,
@@ -250,9 +260,7 @@ export async function createCapsuleService(userId, body, files = []) {
     capsule_type: newCapsule.capsule_type,
     created_at: newCapsule.created_at,
     date_open: newCapsule.date_open,
-    is_open:
-      isUnlocked &&
-      (newCapsule.capsule_type === "personal" || newCapsule.is_open),
+    is_open: isUnlocked,
     is_unlocked: isUnlocked,
     capsule_user: {
       id: newCapsuleUser.id,
@@ -316,7 +324,10 @@ export async function joinCapsuleService(userId, body) {
     })
     .returning();
 
-  const isUnlocked = Date.now() >= new Date(capsule.date_open).getTime();
+  const dateReached = Date.now() >= new Date(capsule.date_open).getTime();
+  const isUnlocked =
+    dateReached &&
+    (capsule.capsule_type === "personal" || capsule.is_open);
   return {
     message: "Successfully joined the capsule.",
     capsule: {
@@ -325,9 +336,7 @@ export async function joinCapsuleService(userId, body) {
       capsule_type: capsule.capsule_type,
       created_at: capsule.created_at,
       date_open: capsule.date_open,
-      is_open:
-        isUnlocked &&
-        (capsule.capsule_type === "personal" || capsule.is_open),
+      is_open: isUnlocked,
       is_unlocked: isUnlocked,
       ...(isUnlocked && {
         name: capsule.name,
@@ -386,7 +395,10 @@ export async function getCapsuleContentsService(userId, capsuleId) {
     };
   }
 
-  const isUnlocked = Date.now() >= new Date(capsule.date_open).getTime();
+  const dateReached = Date.now() >= new Date(capsule.date_open).getTime();
+  const isUnlocked =
+    dateReached &&
+    (capsule.capsule_type === "personal" || capsule.is_open);
   let contents = [];
   if (isUnlocked) {
     contents = await db
@@ -426,9 +438,7 @@ export async function getCapsuleContentsService(userId, capsuleId) {
     capsule_type: capsule.capsule_type,
     created_at: capsule.created_at,
     date_open: capsule.date_open,
-    is_open:
-      isUnlocked &&
-      (capsule.capsule_type === "personal" || capsule.is_open),
+    is_open: isUnlocked,
     is_unlocked: isUnlocked,
     ...(isUnlocked && {
       name: capsule.name,
