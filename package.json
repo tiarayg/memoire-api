@@ -9,9 +9,11 @@
     "dev": "node --watch index.js",
     "test:capsule": "node --test src/modules/capsule/lifecycle.test.js",
     "test:capsule:integration": "node scripts/test-capsule-workflows.js",
+    "test:anonymous:integration": "node scripts/test-anonymous-wall-workflows.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:capsule-drafts": "node scripts/migrate-capsule-drafts.js",
+    "db:migrate:capsule-date-open-tz": "node scripts/migrate-capsule-date-open-tz.js",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio"
   },

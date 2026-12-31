@@ -1,5 +1,12 @@
 import { body, param } from "express-validator";
 
+function validateFutureDateOpen(value) {
+  if (new Date(value).getTime() <= Date.now()) {
+    throw new Error("date_open must be in the future.");
+  }
+  return true;
+}
+
 export const createCapsuleValidator = [
   body("capsule_type")
     .optional()
@@ -26,7 +33,8 @@ export const createCapsuleValidator = [
     .notEmpty()
     .withMessage("date_open is required.")
     .isISO8601()
-    .withMessage("date_open must be a valid ISO8601 datetime."),
+    .withMessage("date_open must be a valid ISO8601 datetime.")
+    .custom(validateFutureDateOpen),
   body("capsule_user_secret_key").custom((value, { req }) => {
     const capsuleType = req.body.capsule_type || "group";
     if (capsuleType === "personal") return true;
@@ -115,21 +123,18 @@ export const sealCapsuleDraftValidator = [
     .notEmpty()
     .withMessage("date_open is required.")
     .isISO8601()
-    .withMessage("date_open must be a valid ISO8601 datetime."),
-  body("password").custom((value, { req }) => {
-    if (req.body.capsule_type === "personal") return true;
-    if (typeof value !== "string" || value.trim().length < 4) {
-      throw new Error("password must be at least 4 characters.");
-    }
-    return true;
-  }),
-  body("capsule_user_secret_key").custom((value, { req }) => {
-    if (req.body.capsule_type === "personal") return true;
-    if (typeof value !== "string" || !value.trim()) {
-      throw new Error("capsule_user_secret_key is required for group capsules.");
-    }
-    return true;
-  }),
+    .withMessage("date_open must be a valid ISO8601 datetime.")
+    .custom(validateFutureDateOpen),
+  body("password")
+    .optional({ checkFalsy: true })
+    .isString()
+    .custom((value) => {
+      if (value.trim().length < 4) {
+        throw new Error("password must be at least 4 characters.");
+      }
+      return true;
+    }),
+  body("capsule_user_secret_key").optional({ checkFalsy: true }).isString(),
   body("description").custom((value, { req }) => {
     if (req.files?.length > 0 && !String(value ?? "").trim()) {
       throw new Error("description is required when adding images.");

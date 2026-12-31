@@ -10,6 +10,7 @@ import {
   createAnonymousCapsule,
   deleteAnonymousCapsule,
 } from "./controller.js";
+import { streamAnonymousWall } from "./realtime.js";
 import {
   createAnonymousCapsuleValidator,
   toggleLikeValidator,
@@ -43,6 +44,9 @@ const router = Router();
 // Endpoint list emoticon & protected routes
 router.use((req, res, next) => {
   // GET /:id boleh dibuka secara publik untuk link share sosmed (selain / dan /list-emoticon)
+  if (req.method === "GET" && req.path === "/events") {
+    return authMiddleware(req, res, next);
+  }
   if (
     req.method === "GET" &&
     req.path !== "/" &&
@@ -55,6 +59,9 @@ router.use((req, res, next) => {
 
 // 1. GET /anonymous-capsule/
 router.get("/", getAllAnonymousCapsules);
+
+// Authenticated real-time stream for the shared anonymous feed.
+router.get("/events", streamAnonymousWall);
 
 // 2. GET /anonymous-capsule/list-emoticon (harus sebelum /:id)
 router.get("/list-emoticon", listEmoticons);

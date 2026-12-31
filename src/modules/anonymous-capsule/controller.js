@@ -12,11 +12,16 @@ import {
   createAnonymousCapsuleService,
   deleteAnonymousCapsuleService,
 } from "./service.js";
+import { publishAnonymousWallEvent } from "./realtime.js";
 
 // GET /anonymous-capsule/
 export async function getAllAnonymousCapsules(req, res) {
   try {
-    const data = await getAllAnonymousCapsulesService(req.query, req.user?.id);
+    const data = await getAllAnonymousCapsulesService(
+      req.query,
+      req.user?.id,
+      req.user?.is_admin
+    );
     return successResponse(res, "Anonymous capsules retrieved.", data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
@@ -30,7 +35,8 @@ export async function getAnonymousCapsuleById(req, res) {
   try {
     const data = await getAnonymousCapsuleByIdService(
       req.params.id,
-      req.user?.id
+      req.user?.id,
+      req.user?.is_admin
     );
     return successResponse(res, "Anonymous capsule retrieved.", data);
   } catch (err) {
@@ -43,7 +49,19 @@ export async function getAnonymousCapsuleById(req, res) {
 export async function toggleLike(req, res) {
   if (!handleValidation(req, res)) return;
   try {
-    const data = await toggleLikeService(req.body);
+    const data = await toggleLikeService(
+      req.user?.id,
+      req.body.anonymous_capsule_id
+    );
+    publishAnonymousWallEvent(
+      {
+        type: "like_changed",
+        id: data.id,
+        likes_count: data.likes_count,
+        liked: data.liked,
+      },
+      { actorUserId: req.user?.id }
+    );
     return successResponse(res, data.message, data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
@@ -66,7 +84,15 @@ export async function listEmoticons(req, res) {
 export async function createAnonymousCapsule(req, res) {
   if (!handleValidation(req, res)) return;
   try {
-    const data = await createAnonymousCapsuleService(req.body, req.files);
+    const data = await createAnonymousCapsuleService(
+      req.user?.id,
+      req.body,
+      req.files
+    );
+    publishAnonymousWallEvent(
+      { type: "post_created", item: data },
+      { actorUserId: req.user?.id }
+    );
     return successResponse(res, "Anonymous capsule created.", data, 201);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
@@ -79,6 +105,10 @@ export async function deleteAnonymousCapsule(req, res) {
   if (!handleValidation(req, res)) return;
   try {
     const data = await deleteAnonymousCapsuleService(req.params.id, req.user);
+    publishAnonymousWallEvent({
+      type: "post_deleted",
+      id: data.id,
+    });
     return successResponse(res, "Anonymous capsule deleted.", data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);

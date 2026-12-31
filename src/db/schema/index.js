@@ -82,7 +82,7 @@ export const capsules = pgTable("capsules", {
   description: text("description"),
   capsule_type: varchar("capsule_type", { length: 20 }).notNull().default("group"),
   created_at: timestamp("created_at", { withTimezone: true }),
-  date_open: timestamp("date_open"),
+  date_open: timestamp("date_open", { withTimezone: true }),
   is_open: boolean("is_open").default(false).notNull(),
   is_draft: boolean("is_draft").default(false).notNull(),
 });

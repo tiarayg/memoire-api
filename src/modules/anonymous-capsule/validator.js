@@ -1,9 +1,6 @@
 import { body, param } from "express-validator";
 
 export const createAnonymousCapsuleValidator = [
-  body("user_id")
-    .isInt({ min: 1 })
-    .withMessage("user_id must be a positive integer."),
   body("emoticon_id")
     .isInt({ min: 1 })
     .withMessage("emoticon_id must be a positive integer."),
@@ -19,9 +16,6 @@ export const createAnonymousCapsuleValidator = [
 ];
 
 export const toggleLikeValidator = [
-  body("user_id")
-    .isInt({ min: 1 })
-    .withMessage("user_id must be a positive integer."),
   body("anonymous_capsule_id")
     .isInt({ min: 1 })
     .withMessage("anonymous_capsule_id must be a positive integer."),

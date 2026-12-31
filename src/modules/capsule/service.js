@@ -162,6 +162,14 @@ export async function createCapsuleService(userId, body, files = []) {
     };
   }
 
+  const openingDate = new Date(date_open);
+  if (Number.isNaN(openingDate.getTime())) {
+    throw { status: 400, message: "date_open must be a valid ISO8601 datetime." };
+  }
+  if (openingDate.getTime() <= Date.now()) {
+    throw { status: 400, message: "date_open must be in the future." };
+  }
+
   // Generate unique_id (misal: CAPS-8CHARS)
   const unique_id = `CAPS-${uuidv4().replace(/-/g, "").substring(0, 8).toUpperCase()}`;
 
@@ -204,7 +212,7 @@ export async function createCapsuleService(userId, body, files = []) {
           description: description ? description.trim() : null,
           capsule_type: capsuleType,
           created_at: new Date(),
-          date_open: new Date(date_open),
+          date_open: openingDate,
           is_open: false,
         })
         .returning();
@@ -580,6 +588,9 @@ export async function sealCapsuleDraftService(
   if (Number.isNaN(dateOpen.getTime())) {
     throw { status: 400, message: "date_open must be a valid ISO8601 datetime." };
   }
+  if (dateOpen.getTime() <= Date.now()) {
+    throw { status: 400, message: "date_open must be in the future." };
+  }
   if (
     draft.capsule_type === "group" &&
     String(body.password || "").trim().length < 4
@@ -599,54 +610,116 @@ export async function sealCapsuleDraftService(
     throw { status: 400, message: "emoticon_id is required when adding images." };
   }
 
-  await updateCapsuleDraftService(userId, capsuleId, body, files);
-  const hashedPassword =
-    draft.capsule_type === "group"
-      ? await bcrypt.hash(String(body.password).trim(), 10)
-      : await bcrypt.hash(uuidv4(), 10);
-  const secretKey =
-    draft.capsule_type === "group"
-      ? String(body.capsule_user_secret_key).trim()
-      : uuidv4();
-  const hashedSecretKey = await bcrypt.hash(secretKey, 10);
+  const uploadedImages =
+    files.length > 0 ? await uploadManyToS3(files, "capsules") : [];
 
-  await db.transaction(async (tx) => {
-    const [lockedDraft] = await tx
-      .select()
-      .from(capsules)
-      .where(
-        and(
-          eq(capsules.id, Number(capsuleId)),
-          eq(capsules.created_by, Number(userId)),
-          eq(capsules.is_draft, true)
+  try {
+    const hashedPassword =
+      draft.capsule_type === "group"
+        ? await bcrypt.hash(String(body.password).trim(), 10)
+        : await bcrypt.hash(uuidv4(), 10);
+    const secretKey =
+      draft.capsule_type === "group"
+        ? String(body.capsule_user_secret_key).trim()
+        : uuidv4();
+    const hashedSecretKey = await bcrypt.hash(secretKey, 10);
+
+    await db.transaction(async (tx) => {
+      const [lockedDraft] = await tx
+        .select()
+        .from(capsules)
+        .where(
+          and(
+            eq(capsules.id, Number(capsuleId)),
+            eq(capsules.created_by, Number(userId)),
+            eq(capsules.is_draft, true)
+          )
         )
-      )
-      .for("update")
-      .limit(1);
-    if (!lockedDraft) {
-      throw { status: 409, message: "This capsule is no longer a draft." };
-    }
+        .for("update")
+        .limit(1);
+      if (!lockedDraft) {
+        throw { status: 409, message: "This capsule is no longer a draft." };
+      }
 
-    await tx
-      .update(capsules)
-      .set({
+      if (
+        lockedDraft.capsule_type === "group" &&
+        String(body.password || "").trim().length < 4
+      ) {
+        throw {
+          status: 400,
+          message: "Capsule password must be at least 4 characters.",
+        };
+      }
+      if (
+        lockedDraft.capsule_type === "group" &&
+        !String(body.capsule_user_secret_key || "").trim()
+      ) {
+        throw { status: 400, message: "Capsule secret key is required." };
+      }
+
+      const description =
+        body.description === undefined
+          ? lockedDraft.description
+          : String(body.description || "").trim() || null;
+
+      if (uploadedImages.length > 0 || body.description !== undefined) {
+        const [existing] = await tx
+          .select({ count: sql`count(*)`.mapWith(Number) })
+          .from(capsule_content_images)
+          .innerJoin(
+            capsule_contents,
+            eq(capsule_content_images.capsule_content_id, capsule_contents.id)
+          )
+          .where(eq(capsule_contents.capsule_id, lockedDraft.id));
+        const totalImageCount = (existing?.count || 0) + uploadedImages.length;
+        if (totalImageCount > 5) {
+          throw { status: 400, message: "A capsule can have at most 5 images." };
+        }
+        if (totalImageCount > 0 && !String(description || "").trim()) {
+          throw {
+            status: 400,
+            message: "description is required when adding images.",
+          };
+        }
+      }
+
+      const updatedCapsule = {
+        ...lockedDraft,
         name,
-        description: String(body.description || "").trim() || null,
-        date_open: dateOpen,
-        password: hashedPassword,
-        is_draft: false,
-      })
-      .where(eq(capsules.id, lockedDraft.id));
-    await tx
-      .update(capsule_users)
-      .set({ secret_key: hashedSecretKey })
-      .where(
-        and(
-          eq(capsule_users.capsule_id, lockedDraft.id),
-          eq(capsule_users.user_id, Number(userId))
-        )
-      );
-  });
+        description,
+      };
+      await saveDraftImages(tx, updatedCapsule, userId, body, uploadedImages);
+
+      await tx
+        .update(capsules)
+        .set({
+          name,
+          description,
+          date_open: dateOpen,
+          password: hashedPassword,
+          is_draft: false,
+        })
+        .where(eq(capsules.id, lockedDraft.id));
+      await tx
+        .update(capsule_users)
+        .set({ secret_key: hashedSecretKey })
+        .where(
+          and(
+            eq(capsule_users.capsule_id, lockedDraft.id),
+            eq(capsule_users.user_id, Number(userId))
+          )
+        );
+    });
+  } catch (err) {
+    if (uploadedImages.length > 0) {
+      try {
+        await deleteManyFromS3(uploadedImages);
+      } catch (cleanupError) {
+        console.error("[Capsule Seal Upload Cleanup Warning]", cleanupError);
+      }
+    }
+    throw err;
+  }
 
   return {
     id: Number(capsuleId),
