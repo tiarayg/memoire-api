@@ -1,4 +1,13 @@
-import { eq, and, or, ilike, desc, inArray, lte, sql } from "drizzle-orm";
+import {
+  eq,
+  and,
+  or,
+  ilike,
+  desc,
+  inArray,
+  lte,
+  sql,
+} from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { v4 as uuidv4 } from "uuid";
 import { db } from "../../db/index.js";
@@ -12,6 +21,7 @@ import {
 } from "../../db/schema/index.js";
 import { parsePagination, paginatedData } from "../../utils/pagination.js";
 import { deleteManyFromS3, uploadManyToS3 } from "../../utils/s3helper.js";
+import { canJoinCapsule, isCapsuleOpenAt } from "./lifecycle.js";
 
 // ─── 1. GET /capsules (List capsules owned/joined by user, with optional ?search=) ──
 export async function listMyCapsulesService(userId, query) {
@@ -32,6 +42,7 @@ export async function listMyCapsulesService(userId, query) {
 
   const memberCondition = and(
     eq(capsule_users.user_id, userId),
+    eq(capsules.is_draft, false),
     or(
       eq(capsules.capsule_type, "group"),
       eq(capsules.created_by, userId)
@@ -45,10 +56,6 @@ export async function listMyCapsulesService(userId, query) {
           ilike(capsules.unique_id, `%${search}%`),
           and(
             lte(capsules.date_open, requestTime),
-            or(
-              eq(capsules.capsule_type, "personal"),
-              eq(capsules.is_open, true)
-            ),
             or(
               ilike(capsules.name, `%${search}%`),
               ilike(capsules.description, `%${search}%`)
@@ -67,7 +74,6 @@ export async function listMyCapsulesService(userId, query) {
     db
       .select({
         capsule_user_id: capsule_users.id,
-        is_confirm_to_open: capsule_users.is_confirm_to_open,
         capsule: {
           id: capsules.id,
           unique_id: capsules.unique_id,
@@ -89,11 +95,6 @@ export async function listMyCapsulesService(userId, query) {
           FROM ${capsule_users} cu
           WHERE cu.capsule_id = ${capsules.id}
         )`,
-        confirmed_members: sql`(
-          SELECT COUNT(*)::int
-          FROM ${capsule_users} cu
-          WHERE cu.capsule_id = ${capsules.id} AND cu.is_confirm_to_open = true
-        )`,
       })
       .from(capsule_users)
       .innerJoin(capsules, eq(capsule_users.capsule_id, capsules.id))
@@ -105,35 +106,38 @@ export async function listMyCapsulesService(userId, query) {
   ]);
 
   const total = countResult[0]?.count ?? 0;
-  const safeItems = items.map((item) => {
-    const dateReached =
-      requestTime.getTime() >= new Date(item.capsule.date_open).getTime();
-    const isUnlocked =
-      dateReached &&
-      (item.capsule.capsule_type === "personal" || item.capsule.is_open);
-    if (isUnlocked) {
+  const safeItems = await Promise.all(
+    items.map(async (item) => {
+      const isUnlocked = isCapsuleOpenAt(item.capsule, requestTime);
+      if (isUnlocked) {
+        if (!item.capsule.is_open) {
+          await db
+            .update(capsules)
+            .set({ is_open: true })
+            .where(eq(capsules.id, item.capsule.id));
+        }
+        return {
+          ...item,
+          capsule: {
+            ...item.capsule,
+            is_open: true,
+            is_unlocked: true,
+          },
+        };
+      }
+
+      const { name, description, created_by, ...publicCapsule } = item.capsule;
+      const { creator, ...publicItem } = item;
       return {
-        ...item,
+        ...publicItem,
         capsule: {
-          ...item.capsule,
-          is_open:
-            item.capsule.capsule_type === "personal" || item.capsule.is_open,
-          is_unlocked: true,
+          ...publicCapsule,
+          is_open: false,
+          is_unlocked: false,
         },
       };
-    }
-
-    const { name, description, created_by, ...publicCapsule } = item.capsule;
-    const { creator, ...publicItem } = item;
-    return {
-      ...publicItem,
-      capsule: {
-        ...publicCapsule,
-        is_open: false,
-        is_unlocked: false,
-      },
-    };
-  });
+    })
+  );
   return paginatedData(safeItems, total, page, limit);
 }
 
@@ -211,7 +215,6 @@ export async function createCapsuleService(userId, body, files = []) {
           capsule_id: newCapsule.id,
           user_id: userId,
           secret_key: hashedSecretKey,
-          is_confirm_to_open: capsuleType === "personal",
         })
         .returning();
 
@@ -249,10 +252,7 @@ export async function createCapsuleService(userId, body, files = []) {
   }
 
   const { capsule: newCapsule, membership: newCapsuleUser } = created;
-  const dateReached = Date.now() >= new Date(newCapsule.date_open).getTime();
-  const isUnlocked =
-    dateReached &&
-    (newCapsule.capsule_type === "personal" || newCapsule.is_open);
+  const isUnlocked = isCapsuleOpenAt(newCapsule);
 
   return {
     id: newCapsule.id,
@@ -264,8 +264,394 @@ export async function createCapsuleService(userId, body, files = []) {
     is_unlocked: isUnlocked,
     capsule_user: {
       id: newCapsuleUser.id,
-      is_confirm_to_open: newCapsuleUser.is_confirm_to_open,
     },
+  };
+}
+
+function validateCapsuleType(value) {
+  if (!["personal", "group"].includes(value)) {
+    throw { status: 400, message: "Invalid capsule type." };
+  }
+}
+
+async function findOwnedDraft(userId, capsuleId, executor = db) {
+  const [capsule] = await executor
+    .select()
+    .from(capsules)
+    .where(
+      and(
+        eq(capsules.id, Number(capsuleId)),
+        eq(capsules.created_by, Number(userId)),
+        eq(capsules.is_draft, true)
+      )
+    )
+    .limit(1);
+
+  if (!capsule) {
+    throw { status: 404, message: "Draft capsule not found." };
+  }
+  return capsule;
+}
+
+async function saveDraftImages(tx, capsule, userId, body, uploadedImages) {
+  const [existingContent] = await tx
+    .select({ id: capsule_contents.id })
+    .from(capsule_contents)
+    .where(eq(capsule_contents.capsule_id, capsule.id))
+    .limit(1);
+
+  if (!existingContent && uploadedImages.length === 0) return;
+
+  const emoticonId = Number(body.emoticon_id);
+  if (uploadedImages.length > 0) {
+    const [emoticon] = await tx
+      .select({ id: emoticons.id })
+      .from(emoticons)
+      .where(eq(emoticons.id, emoticonId))
+      .limit(1);
+    if (!emoticon) {
+      throw { status: 404, message: "Emoticon not found." };
+    }
+  }
+
+  let content = existingContent;
+  if (!content) {
+    [content] = await tx
+      .insert(capsule_contents)
+      .values({
+        capsule_id: capsule.id,
+        user_id: userId,
+        emoticon_id: emoticonId,
+        title: capsule.name || "",
+        content: capsule.description || "",
+      })
+      .returning({ id: capsule_contents.id });
+  } else {
+    const updates = {
+      title: body.name?.trim() ?? capsule.name,
+      content: body.description?.trim() ?? capsule.description ?? "",
+    };
+    if (uploadedImages.length > 0) updates.emoticon_id = emoticonId;
+    await tx
+      .update(capsule_contents)
+      .set(updates)
+      .where(eq(capsule_contents.id, content.id));
+  }
+
+  if (uploadedImages.length > 0) {
+    await tx.insert(capsule_content_images).values(
+      uploadedImages.map((img_url) => ({
+        capsule_content_id: content.id,
+        img_url,
+      }))
+    );
+  }
+}
+
+export async function listCapsuleDraftsService(userId) {
+  return db
+    .select({
+      id: capsules.id,
+      capsule_type: capsules.capsule_type,
+      name: capsules.name,
+      description: capsules.description,
+      created_at: capsules.created_at,
+      date_open: capsules.date_open,
+    })
+    .from(capsules)
+    .where(
+      and(
+        eq(capsules.created_by, Number(userId)),
+        eq(capsules.is_draft, true)
+      )
+    )
+    .orderBy(desc(capsules.id));
+}
+
+export async function getCapsuleDraftService(userId, capsuleId) {
+  const capsule = await findOwnedDraft(userId, capsuleId);
+  const contents = await db
+    .select({
+      id: capsule_contents.id,
+      title: capsule_contents.title,
+      content: capsule_contents.content,
+      emoticon: {
+        id: emoticons.id,
+        name: emoticons.name,
+      },
+      images: sql`COALESCE(
+        (
+          SELECT json_agg(json_build_object('id', img.id, 'img_url', img.img_url))
+          FROM ${capsule_content_images} img
+          WHERE img.capsule_content_id = ${capsule_contents.id}
+        ),
+        '[]'::json
+      )`,
+    })
+    .from(capsule_contents)
+    .leftJoin(emoticons, eq(capsule_contents.emoticon_id, emoticons.id))
+    .where(eq(capsule_contents.capsule_id, capsule.id))
+    .orderBy(capsule_contents.id);
+
+  return {
+    capsule: {
+      id: capsule.id,
+      capsule_type: capsule.capsule_type,
+      name: capsule.name,
+      description: capsule.description,
+      created_at: capsule.created_at,
+      date_open: capsule.date_open,
+    },
+    contents,
+  };
+}
+
+export async function createCapsuleDraftService(userId, body, files = []) {
+  const capsuleType = body.capsule_type;
+  validateCapsuleType(capsuleType);
+  const name = String(body.name || "").trim();
+  const description = String(body.description || "").trim();
+  const dateOpen = body.date_open ? new Date(body.date_open) : null;
+  if (dateOpen && Number.isNaN(dateOpen.getTime())) {
+    throw { status: 400, message: "date_open must be a valid ISO8601 datetime." };
+  }
+  if (files.length > 0 && !description) {
+    throw { status: 400, message: "description is required when adding images." };
+  }
+  if (files.length > 0) {
+    const [emoticon] = await db
+      .select({ id: emoticons.id })
+      .from(emoticons)
+      .where(eq(emoticons.id, Number(body.emoticon_id)))
+      .limit(1);
+    if (!emoticon) throw { status: 404, message: "Emoticon not found." };
+  }
+
+  const uploadedImages =
+    files.length > 0 ? await uploadManyToS3(files, "capsules") : [];
+  try {
+    const uniqueId = `CAPS-${uuidv4().replace(/-/g, "").substring(0, 8).toUpperCase()}`;
+    const [capsule] = await db.transaction(async (tx) => {
+      const [createdCapsule] = await tx
+        .insert(capsules)
+        .values({
+          unique_id: uniqueId,
+          password: await bcrypt.hash(uuidv4(), 10),
+          created_by: userId,
+          name,
+          description: description || null,
+          capsule_type: capsuleType,
+          created_at: new Date(),
+          date_open: dateOpen,
+          is_open: false,
+          is_draft: true,
+        })
+        .returning();
+
+      await tx.insert(capsule_users).values({
+        capsule_id: createdCapsule.id,
+        user_id: userId,
+        secret_key: await bcrypt.hash(uuidv4(), 10),
+      });
+      await saveDraftImages(tx, createdCapsule, userId, body, uploadedImages);
+      return [createdCapsule];
+    });
+    return { id: capsule.id, capsule_type: capsule.capsule_type };
+  } catch (err) {
+    if (uploadedImages.length > 0) {
+      try {
+        await deleteManyFromS3(uploadedImages);
+      } catch (cleanupError) {
+        console.error("[Capsule Draft Upload Cleanup Warning]", cleanupError);
+      }
+    }
+    throw err;
+  }
+}
+
+export async function updateCapsuleDraftService(
+  userId,
+  capsuleId,
+  body,
+  files = []
+) {
+  await findOwnedDraft(userId, capsuleId);
+  const uploadedImages =
+    files.length > 0 ? await uploadManyToS3(files, "capsules") : [];
+
+  try {
+    await db.transaction(async (tx) => {
+      const [lockedDraft] = await tx
+        .select()
+        .from(capsules)
+        .where(
+          and(
+            eq(capsules.id, Number(capsuleId)),
+            eq(capsules.created_by, Number(userId)),
+            eq(capsules.is_draft, true)
+          )
+        )
+        .for("update")
+        .limit(1);
+      if (!lockedDraft) {
+        throw { status: 409, message: "This capsule is no longer a draft." };
+      }
+
+      const dateOpen =
+        body.date_open === undefined
+          ? lockedDraft.date_open
+          : body.date_open === ""
+            ? null
+            : new Date(body.date_open);
+      if (dateOpen && Number.isNaN(dateOpen.getTime())) {
+        throw { status: 400, message: "date_open must be a valid ISO8601 datetime." };
+      }
+
+      if (uploadedImages.length > 0 || body.description !== undefined) {
+        const [existing] = await tx
+          .select({ count: sql`count(*)`.mapWith(Number) })
+          .from(capsule_content_images)
+          .innerJoin(
+            capsule_contents,
+            eq(capsule_content_images.capsule_content_id, capsule_contents.id)
+          )
+          .where(eq(capsule_contents.capsule_id, lockedDraft.id));
+        const totalImageCount = (existing?.count || 0) + uploadedImages.length;
+        if (totalImageCount > 5) {
+          throw { status: 400, message: "A capsule can have at most 5 images." };
+        }
+        if (
+          totalImageCount > 0 &&
+          !String(
+            body.description === undefined
+              ? lockedDraft.description || ""
+              : body.description || ""
+          ).trim()
+        ) {
+          throw {
+            status: 400,
+            message: "description is required when adding images.",
+          };
+        }
+      }
+
+      const updatedCapsule = {
+        ...lockedDraft,
+        name: body.name === undefined ? lockedDraft.name : String(body.name).trim(),
+        description:
+          body.description === undefined
+            ? lockedDraft.description
+            : String(body.description).trim() || null,
+      };
+      await tx
+        .update(capsules)
+        .set({
+          name: updatedCapsule.name,
+          description: updatedCapsule.description,
+          date_open: dateOpen,
+        })
+        .where(eq(capsules.id, lockedDraft.id));
+
+      await saveDraftImages(tx, updatedCapsule, userId, body, uploadedImages);
+    });
+  } catch (err) {
+    if (uploadedImages.length > 0) {
+      try {
+        await deleteManyFromS3(uploadedImages);
+      } catch (cleanupError) {
+        console.error("[Capsule Draft Upload Cleanup Warning]", cleanupError);
+      }
+    }
+    throw err;
+  }
+  return getCapsuleDraftService(userId, capsuleId);
+}
+
+export async function sealCapsuleDraftService(
+  userId,
+  capsuleId,
+  body,
+  files = []
+) {
+  const draft = await findOwnedDraft(userId, capsuleId);
+  const name = String(body.name || "").trim();
+  const dateOpen = new Date(body.date_open);
+  if (!name) throw { status: 400, message: "name is required." };
+  if (Number.isNaN(dateOpen.getTime())) {
+    throw { status: 400, message: "date_open must be a valid ISO8601 datetime." };
+  }
+  if (
+    draft.capsule_type === "group" &&
+    String(body.password || "").trim().length < 4
+  ) {
+    throw { status: 400, message: "Capsule password must be at least 4 characters." };
+  }
+  if (
+    draft.capsule_type === "group" &&
+    !String(body.capsule_user_secret_key || "").trim()
+  ) {
+    throw { status: 400, message: "Capsule secret key is required." };
+  }
+  if (files.length > 0 && !String(body.description || "").trim()) {
+    throw { status: 400, message: "description is required when adding images." };
+  }
+  if (files.length > 0 && !body.emoticon_id) {
+    throw { status: 400, message: "emoticon_id is required when adding images." };
+  }
+
+  await updateCapsuleDraftService(userId, capsuleId, body, files);
+  const hashedPassword =
+    draft.capsule_type === "group"
+      ? await bcrypt.hash(String(body.password).trim(), 10)
+      : await bcrypt.hash(uuidv4(), 10);
+  const secretKey =
+    draft.capsule_type === "group"
+      ? String(body.capsule_user_secret_key).trim()
+      : uuidv4();
+  const hashedSecretKey = await bcrypt.hash(secretKey, 10);
+
+  await db.transaction(async (tx) => {
+    const [lockedDraft] = await tx
+      .select()
+      .from(capsules)
+      .where(
+        and(
+          eq(capsules.id, Number(capsuleId)),
+          eq(capsules.created_by, Number(userId)),
+          eq(capsules.is_draft, true)
+        )
+      )
+      .for("update")
+      .limit(1);
+    if (!lockedDraft) {
+      throw { status: 409, message: "This capsule is no longer a draft." };
+    }
+
+    await tx
+      .update(capsules)
+      .set({
+        name,
+        description: String(body.description || "").trim() || null,
+        date_open: dateOpen,
+        password: hashedPassword,
+        is_draft: false,
+      })
+      .where(eq(capsules.id, lockedDraft.id));
+    await tx
+      .update(capsule_users)
+      .set({ secret_key: hashedSecretKey })
+      .where(
+        and(
+          eq(capsule_users.capsule_id, lockedDraft.id),
+          eq(capsule_users.user_id, Number(userId))
+        )
+      );
+  });
+
+  return {
+    id: Number(capsuleId),
+    capsule_type: draft.capsule_type,
+    is_draft: false,
   };
 }
 
@@ -287,11 +673,34 @@ export async function joinCapsuleService(userId, body) {
   if (capsule.capsule_type !== "group") {
     throw { status: 400, message: "Personal capsules cannot be joined." };
   }
+  if (!canJoinCapsule(capsule)) {
+    throw { status: 404, message: "Capsule not found." };
+  }
 
   // Verifikasi capsule password
   const isPasswordValid = await bcrypt.compare(capsule_password, capsule.password);
   if (!isPasswordValid) {
     throw { status: 400, message: "Invalid capsule password." };
+  }
+
+  const [creatorMembership] = await db
+    .select({ secret_key: capsule_users.secret_key })
+    .from(capsule_users)
+    .where(
+      and(
+        eq(capsule_users.capsule_id, capsule.id),
+        eq(capsule_users.user_id, capsule.created_by)
+      )
+    )
+    .limit(1);
+  if (
+    !creatorMembership ||
+    !(await bcrypt.compare(
+      String(capsule_user_secret_key || ""),
+      creatorMembership.secret_key
+    ))
+  ) {
+    throw { status: 400, message: "Invalid capsule secret key." };
   }
 
   // Cek apakah user sudah pernah join
@@ -310,8 +719,7 @@ export async function joinCapsuleService(userId, body) {
     throw { status: 409, message: "You have already joined this capsule." };
   }
 
-  // Hash secret key user
-  const hashedSecretKey = await bcrypt.hash(capsule_user_secret_key, 10);
+  const hashedSecretKey = await bcrypt.hash(uuidv4(), 10);
 
   // Daftarkan user ke capsule_users
   const [joined] = await db
@@ -320,14 +728,16 @@ export async function joinCapsuleService(userId, body) {
       capsule_id: capsule.id,
       user_id: userId,
       secret_key: hashedSecretKey,
-      is_confirm_to_open: false,
     })
     .returning();
 
-  const dateReached = Date.now() >= new Date(capsule.date_open).getTime();
-  const isUnlocked =
-    dateReached &&
-    (capsule.capsule_type === "personal" || capsule.is_open);
+  const isUnlocked = isCapsuleOpenAt(capsule);
+  if (isUnlocked && !capsule.is_open) {
+    await db
+      .update(capsules)
+      .set({ is_open: true })
+      .where(eq(capsules.id, capsule.id));
+  }
   return {
     message: "Successfully joined the capsule.",
     capsule: {
@@ -345,7 +755,6 @@ export async function joinCapsuleService(userId, body) {
     },
     capsule_user: {
       id: joined.id,
-      is_confirm_to_open: joined.is_confirm_to_open,
       is_creator: false,
     },
   };
@@ -385,6 +794,10 @@ export async function getCapsuleContentsService(userId, capsuleId) {
     };
   }
 
+  if (capsule.is_draft && Number(capsule.created_by) !== Number(userId)) {
+    throw { status: 404, message: "Capsule not found." };
+  }
+
   if (
     capsule.capsule_type === "personal" &&
     Number(capsule.created_by) !== Number(userId)
@@ -395,10 +808,13 @@ export async function getCapsuleContentsService(userId, capsuleId) {
     };
   }
 
-  const dateReached = Date.now() >= new Date(capsule.date_open).getTime();
-  const isUnlocked =
-    dateReached &&
-    (capsule.capsule_type === "personal" || capsule.is_open);
+  const isUnlocked = isCapsuleOpenAt(capsule);
+  if (isUnlocked && !capsule.is_open) {
+    await db
+      .update(capsules)
+      .set({ is_open: true })
+      .where(eq(capsules.id, cId));
+  }
   let contents = [];
   if (isUnlocked) {
     contents = await db
@@ -450,169 +866,9 @@ export async function getCapsuleContentsService(userId, capsuleId) {
     capsule: safeCapsule,
     membership: {
       id: membership.id,
-      is_confirm_to_open: membership.is_confirm_to_open,
       is_creator: Number(capsule.created_by) === Number(userId),
     },
     contents,
-  };
-}
-
-// ─── 6. POST /capsules/confirm-open atau /capsules/:id/confirm-open ──────────
-export async function confirmOpenCapsuleService(userId, paramId, body) {
-  const { capsule_user, secret_key } = body;
-
-  // Temukan record capsule_users untuk user yang sedang login
-  let member = null;
-
-  if (capsule_user) {
-    // 1. Coba cari berdasarkan id capsule_users
-    const [byCuId] = await db
-      .select()
-      .from(capsule_users)
-      .where(
-        and(
-          eq(capsule_users.id, Number(capsule_user)),
-          eq(capsule_users.user_id, userId)
-        )
-      )
-      .limit(1);
-
-    if (byCuId) member = byCuId;
-
-    // 2. Jika tidak ketemu, coba anggap capsule_user adalah capsule_id
-    if (!member) {
-      const [byCapId] = await db
-        .select()
-        .from(capsule_users)
-        .where(
-          and(
-            eq(capsule_users.capsule_id, Number(capsule_user)),
-            eq(capsule_users.user_id, userId)
-          )
-        )
-        .limit(1);
-
-      if (byCapId) member = byCapId;
-    }
-  }
-
-  // 3. Jika belum ketemu dan ada paramId
-  if (!member && paramId) {
-    const [byParam] = await db
-      .select()
-      .from(capsule_users)
-      .where(
-        and(
-          eq(capsule_users.capsule_id, Number(paramId)),
-          eq(capsule_users.user_id, userId)
-        )
-      )
-      .limit(1);
-
-    if (byParam) member = byParam;
-  }
-
-  if (!member) {
-    throw {
-      status: 404,
-      message: "Capsule user membership not found or you are not a member.",
-    };
-  }
-
-  // Ambil data capsule
-  const [capsule] = await db
-    .select()
-    .from(capsules)
-    .where(eq(capsules.id, member.capsule_id))
-    .limit(1);
-
-  if (!capsule) {
-    throw { status: 404, message: "Capsule not found." };
-  }
-
-  if (capsule.capsule_type === "personal") {
-    throw {
-      status: 400,
-      message: "Personal capsules do not require opening confirmation.",
-    };
-  }
-
-  if (
-    capsule.capsule_type === "personal" &&
-    Number(capsule.created_by) !== Number(userId)
-  ) {
-    throw {
-      status: 403,
-      message: "Access denied. You are not the owner of this personal capsule.",
-    };
-  }
-
-  if (!secret_key?.trim()) {
-    throw { status: 400, message: "Secret key is required." };
-  }
-
-  // Aturan 1: is_open harus masih false
-  if (capsule.is_open) {
-    throw { status: 400, message: "Capsule is already opened." };
-  }
-
-  // Aturan 2: Date harus wajib melewati capsule->date_open
-  const now = new Date();
-  const dateOpen = new Date(capsule.date_open);
-
-  if (now < dateOpen) {
-    throw {
-      status: 400,
-      message: `Capsule cannot be opened yet. The opening date is ${dateOpen.toISOString()}.`,
-    };
-  }
-
-  // Aturan 3: Validasi secret_key
-  const isSecretValid =
-    (await bcrypt.compare(secret_key, member.secret_key).catch(() => false)) ||
-    secret_key === member.secret_key;
-
-  if (!isSecretValid) {
-    throw { status: 400, message: "Invalid secret key." };
-  }
-
-  // Set is_confirm_to_open = true pada capsule_user tersebut
-  await db
-    .update(capsule_users)
-    .set({ is_confirm_to_open: true })
-    .where(eq(capsule_users.id, member.id));
-
-  // Aturan 4: Cek apakah seluruh anggota di capsule_users pada capsule tersebut sudah true semua
-  const allMembers = await db
-    .select()
-    .from(capsule_users)
-    .where(eq(capsule_users.capsule_id, capsule.id));
-
-  const totalMembers = allMembers.length;
-  // Karena member baru saja diupdate, hitung total yang true
-  const confirmedCount = allMembers.filter(
-    (m) => m.id === member.id || m.is_confirm_to_open === true
-  ).length;
-
-  const isAllConfirmed = confirmedCount === totalMembers;
-
-  // Jika sudah true semua, set capsule->is_open = true
-  if (isAllConfirmed) {
-    await db
-      .update(capsules)
-      .set({ is_open: true })
-      .where(eq(capsules.id, capsule.id));
-  }
-
-  return {
-    capsule_user_id: member.id,
-    is_confirm_to_open: true,
-    is_capsule_opened: isAllConfirmed,
-    total_members: totalMembers,
-    confirmed_members: confirmedCount,
-    message: isAllConfirmed
-      ? "All members have confirmed their secret keys! Capsule is now fully OPENED 🎉"
-      : "Your confirmation has been recorded. Waiting for other members to confirm.",
   };
 }
 

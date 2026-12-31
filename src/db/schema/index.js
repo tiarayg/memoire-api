@@ -82,8 +82,9 @@ export const capsules = pgTable("capsules", {
   description: text("description"),
   capsule_type: varchar("capsule_type", { length: 20 }).notNull().default("group"),
   created_at: timestamp("created_at", { withTimezone: true }),
-  date_open: timestamp("date_open").notNull(),
+  date_open: timestamp("date_open"),
   is_open: boolean("is_open").default(false).notNull(),
+  is_draft: boolean("is_draft").default(false).notNull(),
 });
 
 // ─── capsule_users ────────────────────────────────────────────────────────────
@@ -96,7 +97,6 @@ export const capsule_users = pgTable("capsule_users", {
     .notNull()
     .references(() => users.id),
   secret_key: varchar("secret_key", { length: 255 }).notNull(),
-  is_confirm_to_open: boolean("is_confirm_to_open").default(false).notNull(),
 });
 
 // ─── capsule_contents ─────────────────────────────────────────────────────────

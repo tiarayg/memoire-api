@@ -7,9 +7,13 @@ import {
 import {
   listMyCapsulesService,
   createCapsuleService,
+  listCapsuleDraftsService,
+  getCapsuleDraftService,
+  createCapsuleDraftService,
+  updateCapsuleDraftService,
+  sealCapsuleDraftService,
   joinCapsuleService,
   getCapsuleContentsService,
-  confirmOpenCapsuleService,
   deleteCapsuleService,
   leaveCapsuleService,
 } from "./service.js";
@@ -37,6 +41,69 @@ export async function createCapsule(req, res) {
   }
 }
 
+export async function listCapsuleDrafts(req, res) {
+  try {
+    const data = await listCapsuleDraftsService(req.user.id);
+    return successResponse(res, "Capsule drafts retrieved successfully.", data);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
+export async function getCapsuleDraft(req, res) {
+  try {
+    const data = await getCapsuleDraftService(req.user.id, req.params.id);
+    return successResponse(res, "Capsule draft retrieved successfully.", data);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
+export async function createCapsuleDraft(req, res) {
+  if (!handleValidation(req, res)) return;
+  try {
+    const data = await createCapsuleDraftService(req.user.id, req.body, req.files);
+    return successResponse(res, "Capsule draft saved successfully.", data, 201);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
+export async function updateCapsuleDraft(req, res) {
+  if (!handleValidation(req, res)) return;
+  try {
+    const data = await updateCapsuleDraftService(
+      req.user.id,
+      req.params.id,
+      req.body,
+      req.files
+    );
+    return successResponse(res, "Capsule draft updated successfully.", data);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
+export async function sealCapsuleDraft(req, res) {
+  if (!handleValidation(req, res)) return;
+  try {
+    const data = await sealCapsuleDraftService(
+      req.user.id,
+      req.params.id,
+      req.body,
+      req.files
+    );
+    return successResponse(res, "Capsule sealed successfully.", data);
+  } catch (err) {
+    if (err.status) return errorResponse(res, err.message, null, err.status);
+    return serverErrorResponse(res, err);
+  }
+}
+
 // POST /capsules/join (Join capsule)
 export async function joinCapsule(req, res) {
   if (!handleValidation(req, res)) return;
@@ -49,28 +116,12 @@ export async function joinCapsule(req, res) {
   }
 }
 
-// GET /capsules/:id/contents (Group contents require all-member confirmation)
+// GET /capsules/:id/contents
 export async function getCapsuleContents(req, res) {
   if (!handleValidation(req, res)) return;
   try {
     const data = await getCapsuleContentsService(req.user.id, req.params.id);
     return successResponse(res, "Capsule contents retrieved successfully.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
-
-// POST /capsules/confirm-open atau POST /capsules/:id/confirm-open (Menyetujui pembukaan capsule)
-export async function confirmOpenCapsule(req, res) {
-  if (!handleValidation(req, res)) return;
-  try {
-    const data = await confirmOpenCapsuleService(
-      req.user.id,
-      req.params.id,
-      req.body
-    );
-    return successResponse(res, data.message, data);
   } catch (err) {
     if (err.status) return errorResponse(res, err.message, null, err.status);
     return serverErrorResponse(res, err);

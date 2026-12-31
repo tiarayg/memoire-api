@@ -1,365 +1,113 @@
-# Time Capsule Module Documentation
+# Time Capsule API
 
-Base URL: `/capsules` (juga dapat diakses via `/capsule`)
+All `/capsules` endpoints require `Authorization: Bearer <token>`.
 
-> [!IMPORTANT]
-> Seluruh endpoint pada modul ini dilindungi oleh **`auth_middleware.js`**.
-> Sertakan header `Authorization: Bearer <token>` pada setiap request.
-> Request tanpa token atau dengan token yang tidak valid/kedaluwarsa akan menerima respon `401 Unauthorized`.
-> Setelah update, jalankan `npm run db:push` di `memoire-api`. Kolom `capsule_type` memiliki default `group`, sehingga capsule lama tetap berfungsi sebagai Group Capsule.
+## Capsule lifecycle
 
----
+- Drafts belong only to their creator and can be edited until sealed.
+- Sealing a draft is a one-way transition. Sealed capsules have no content-edit
+  endpoint; the creator may delete them.
+- Personal capsules are visible only to their creator.
+- Group members can join before the opening time with the capsule ID, creator's
+  password, and creator's secret key.
+- Both capsule types unlock automatically when `date_open` is reached. The
+  schedule is the source of truth; member count, confirmation state, and the
+  legacy `is_open` value do not gate access.
+- Before opening, capsule contents and private metadata are omitted from
+  member-facing responses. Draft details are returned only to their creator.
+- Members may leave a Group Capsule. The creator cannot leave their own capsule.
 
-## 1. GET `/capsules`
+## Draft endpoints
 
-Mengambil daftar seluruh time capsule yang dimiliki atau diikuti user yang sedang login. Sebelum isi capsule benar-benar dapat dibuka, response hanya memuat kode join dan metadata umum. Personal Capsule terbuka saat `date_open`; Group Capsule tetap menyembunyikan nama, deskripsi, dan identitas pembuat sampai tanggal tercapai **dan** seluruh anggota mengonfirmasi sehingga `is_open` bernilai `true`. Pencarian nama/deskripsi mengikuti aturan pembukaan yang sama.
+### `GET /capsules/drafts`
 
-### Query Parameters
+Returns drafts created by the authenticated user. No draft from another user is
+returned.
 
-| Parameter | Type   | Default | Deskripsi                                                     |
-|-----------|--------|---------|---------------------------------------------------------------|
-| `page`    | number | `1`     | Nomor halaman                                                 |
-| `limit`   | number | `10`    | Jumlah data per halaman                                       |
-| `capsule_type` | string | — | Filter jenis kapsul: `personal` atau `group` |
-| `search`  | string | —       | Filter kata kunci pada `name`, `unique_id`, atau `description` |
+### `POST /capsules/drafts`
 
-### Headers
+Creates a Draft. Send `multipart/form-data` when attaching images; otherwise
+JSON is accepted. `capsule_type` (`personal` or `group`) is required. Name,
+description, opening date, and images may be completed later. Images require a
+non-empty description and a valid `emoticon_id`; at most five are allowed.
 
-| Header          | Type   | Required | Contoh                         |
-|-----------------|--------|----------|--------------------------------|
-| `Authorization` | string | ✅       | `Bearer eyJhbGciOiJIUzI1Ni...` |
+### `GET /capsules/drafts/:id`
 
-### Response `200 OK`
+Returns draft fields and attachments, only for the creator.
 
-```json
-{
-  "success": true,
-  "message": "Capsules retrieved successfully.",
-  "data": {
-    "items": [
-      {
-        "capsule_user_id": 1,
-        "is_confirm_to_open": false,
-        "capsule": {
-          "id": 10,
-          "unique_id": "CAPS-A1B2C3D4",
-          "capsule_type": "group",
-          "date_open": "2026-12-31T23:59:59.000Z",
-          "is_open": false,
-          "created_at": "2026-12-30T01:16:53.967Z",
-          "is_unlocked": false
-        },
-        "total_members": 4,
-        "confirmed_members": 1
-      }
-    ],
-    "pagination": {
-      "total": 1,
-      "total_pages": 1,
-      "current_page": 1,
-      "per_page": 10,
-      "has_next": false,
-      "has_prev": false
-    }
-  }
-}
-```
+### `PATCH /capsules/drafts/:id`
 
----
+Updates draft fields and appends any new images. Only the creator can update a
+Draft. The total attachment limit is five.
 
-## 2. POST `/capsules`
+### `POST /capsules/drafts/:id/seal`
 
-Membuat Personal atau Group Capsule. Jika `capsule_type` tidak dikirim, server mempertahankan kompatibilitas dengan menetapkan `group`. Capsule lama juga tetap bertipe `group`. Server mencatat waktu pembuatan pada `created_at`; pembuat otomatis ditambahkan sebagai anggota pertama. Personal Capsule hanya dapat diakses pembuat dan tidak dapat di-join. Group Capsule dapat diikuti menggunakan ID + password.
-Personal Capsule tidak memerlukan password atau kunci rahasia; capsule terbuka otomatis saat `date_open`. Group Capsule tetap menggunakan password join dan konfirmasi kunci rahasia dari anggota.
+Validates and seals the Draft. `name` and `date_open` are required. Group
+Capsules also require a password of at least four characters and a creator
+secret key. The secret key is hashed and is required when a member joins.
+Sealing makes the capsule read-only.
 
-### Headers
+## Final capsules
 
-| Header          | Type   | Required | Contoh                         |
-|-----------------|--------|----------|--------------------------------|
-| `Authorization` | string | ✅       | `Bearer eyJhbGciOiJIUzI1Ni...` |
-| `Content-Type`  | string | ✅       | `application/json` tanpa lampiran atau `multipart/form-data` dengan lampiran |
+### `GET /capsules`
 
-### Request Body
+Lists capsules the user created or joined. Supports `page`, `limit`,
+`capsule_type`, and `search`. Before opening, `name`, `description`, and creator
+details are omitted.
 
-| Field                     | Type     | Required | Deskripsi                                                       |
-|---------------------------|----------|----------|-----------------------------------------------------------------|
-| `capsule_type`            | string   | ❌       | `personal` atau `group`; default `group` untuk request lama     |
-| `name`                    | string   | ✅       | Nama kapsul (maks. 255 karakter)                                |
-| `password`                | string   | Group    | Password join Group Capsule (min. 4 karakter, di-hash). Untuk Personal Capsule dibuat acak di server. |
-| `description`             | string   | ❌       | Deskripsi atau catatan mengenai kapsul                          |
-| `date_open`               | datetime | ✅       | Waktu kapan kapsul bisa mulai dibuka (format ISO8601)           |
-| `capsule_user_secret_key` | string   | Group    | Kunci rahasia pembuat untuk konfirmasi pembukaan Group Capsule  |
-| `emoticon_id`             | integer  | ✅*      | Mood memory awal; wajib jika mengirim gambar                    |
-| `images`                  | file[]   | ❌       | Gambar memory awal (maksimal 5 file, 10 MB per file)             |
+### `POST /capsules`
 
-`emoticon_id` dan `images` membuat memory awal sebagai bagian dari proses
-pembuatan capsule. Tidak ada endpoint untuk menambahkan atau mengubah memory
-setelah capsule dibuat. Jika gambar diberikan, `description` juga wajib dan
-digunakan sebagai isi memory awal.
+Creates a sealed capsule directly. Supports Personal and Group Capsules. Group
+Capsules require `password` and `capsule_user_secret_key`; Personal Capsules do
+not require either. Optional initial images require `description` and
+`emoticon_id`.
 
-### Response `201 Created`
+### `POST /capsules/join`
 
-```json
-{
-  "success": true,
-  "message": "Capsule created successfully.",
-  "data": {
-    "id": 10,
-    "unique_id": "CAPS-A1B2C3D4",
-    "capsule_type": "group",
-    "created_at": "2026-12-30T01:16:53.967Z",
-    "date_open": "2026-12-31T23:59:59.000Z",
-    "is_open": false,
-    "is_unlocked": false,
-    "capsule_user": {
-      "id": 1,
-      "is_confirm_to_open": false
-    }
-  }
-}
-```
-
----
-
-## 3. POST `/capsules/join`
-
-Bergabung ke Group Capsule menggunakan `capsule_unique_id` dan `capsule_password`. Personal Capsule tidak dapat di-join. User yang berhasil bergabung akan menjadi penerima. Setelah `date_open`, anggota harus mengonfirmasi dengan `capsule_user_secret_key`; isi capsule baru terlihat setelah seluruh anggota mengonfirmasi dan capsule menjadi terbuka.
-
-### Headers
-
-| Header          | Type   | Required | Contoh                         |
-|-----------------|--------|----------|--------------------------------|
-| `Authorization` | string | ✅       | `Bearer eyJhbGciOiJIUzI1Ni...` |
-| `Content-Type`  | string | ✅       | `application/json`             |
-
-### Request Body
+Joins a Group Capsule before or after its scheduled opening. Request body:
 
 ```json
 {
   "capsule_unique_id": "CAPS-A1B2C3D4",
-  "capsule_password": "PasswordKapsul123",
-  "capsule_user_secret_key": "RahasiaPribadiJane"
+  "capsule_password": "creator-password",
+  "capsule_user_secret_key": "creator-secret-key"
 }
 ```
 
-| Field                     | Type   | Required | Deskripsi                                        |
-|---------------------------|--------|----------|--------------------------------------------------|
-| `capsule_unique_id`       | string | ✅       | Unique ID kode kapsul                            |
-| `capsule_password`        | string | ✅       | Password kapsul                                  |
-| `capsule_user_secret_key` | string | ✅       | Secret key pribadi milik user yang sedang join   |
+Personal capsules and Drafts cannot be joined.
 
-### Response `200 OK`
+### `GET /capsules/:id/contents`
 
-```json
-{
-  "success": true,
-  "message": "Successfully joined the capsule.",
-  "data": {
-    "message": "Successfully joined the capsule.",
-    "capsule": {
-      "id": 10,
-      "unique_id": "CAPS-A1B2C3D4",
-      "capsule_type": "group",
-      "created_at": "2026-12-30T01:16:53.967Z",
-      "date_open": "2026-12-31T23:59:59.000Z",
-      "is_open": false,
-      "is_unlocked": false
-    },
-    "capsule_user": {
-      "id": 2,
-      "is_confirm_to_open": false,
-      "is_creator": false
-    }
-  }
-}
+Returns safe status and schedule information while locked. Before opening,
+`contents` is an empty array and name/description are omitted. At or after
+`date_open`, an authorized creator or Group member can read the capsule.
+
+### Delete and leave
+
+- `DELETE /capsules/:id`: creator only; removes the capsule and its memberships,
+  memories, and attachments.
+- `DELETE /capsules/:id/membership`: non-creator Group member only.
+
+There are no member-confirmation endpoints. Opening does not update or depend
+on confirmation counts.
+
+## Database migration
+
+The additive migration `drizzle/0000_capsule_drafts.sql` adds the missing
+`capsule_type` column with a `group` default and the `is_draft` column with a
+`false` default. It also permits a missing `date_open` for Drafts and adds a
+constraint requiring it for final capsules. Existing rows therefore remain
+final Group Capsules; no rows or tables are deleted. Apply it transactionally
+with:
+
+```sh
+npm run db:migrate:capsule-drafts
 ```
 
-### Response `400 Bad Request` (Password Salah)
+The migration is idempotent. Do not use `db:push` as a substitute for this
+reviewed migration.
 
-```json
-{
-  "success": false,
-  "message": "Invalid capsule password."
-}
-```
-
-### Response `400 Bad Request` (Personal Capsule)
-
-```json
-{
-  "success": false,
-  "message": "Personal capsules cannot be joined."
-}
-```
-
-### Response `409 Conflict` (Sudah Pernah Join)
-
-```json
-{
-  "success": false,
-  "message": "You have already joined this capsule."
-}
-```
-
----
-
-## 4. GET `/capsules/:id/contents`
-
-Melihat status capsule dan isinya. Personal Capsule hanya dapat diakses pemiliknya. Sampai isi benar-benar terbuka, response tidak memuat nama, deskripsi, judul, pesan, mood, author, maupun URL gambar; `contents` selalu berupa array kosong. Personal Capsule terbuka otomatis saat `date_open`. Group Capsule hanya mengembalikan konten setelah `date_open` tercapai dan seluruh anggota mengonfirmasi (`is_open: true`, `is_unlocked: true`). Jadi status siap dikonfirmasi (`Ready to Open`) tidak membuka isi. Pemeriksaan waktu dan status pembukaan dilakukan di backend.
-File gambar capsule lokal juga ditolak oleh server sampai kondisi pembukaan untuk jenis capsule tersebut terpenuhi.
-
-### Path Parameters
-
-| Parameter | Type    | Required | Deskripsi  |
-|-----------|---------|----------|------------|
-| `id`      | integer | ✅       | ID Capsule |
-
-### Headers
-
-| Header          | Type   | Required | Contoh                         |
-|-----------------|--------|----------|--------------------------------|
-| `Authorization` | string | ✅       | `Bearer eyJhbGciOiJIUzI1Ni...` |
-
-### Response `200 OK`
-
-```json
-{
-  "success": true,
-  "message": "Capsule contents retrieved successfully.",
-  "data": {
-    "capsule": {
-      "id": 10,
-      "unique_id": "CAPS-A1B2C3D4",
-      "capsule_type": "group",
-      "created_at": "2026-12-30T01:16:53.967Z",
-      "date_open": "2026-12-31T23:59:59.000Z",
-      "is_open": false,
-      "is_unlocked": false
-    },
-    "membership": {
-      "id": 1,
-      "is_confirm_to_open": false,
-      "is_creator": true
-    },
-    "contents": []
-  }
-}
-```
-
----
-
-## 5. POST `/capsules/confirm-open` (atau `/capsules/:id/confirm-open`)
-
-Menyetujui pembukaan time capsule.
-**Aturan Bisnis & Validasi:**
-1. Kapsul harus belum terbuka (`is_open == false`).
-2. Tanggal saat ini **harus wajib melewati `capsule.date_open`** (`NOW() >= date_open`). Jika belum, request ditolak.
-3. Cocokkan `secret_key` user dengan yang tersimpan pada tabel `capsule_users`.
-4. Jika valid, update `capsule_user.is_confirm_to_open` menjadi `true`.
-5. **Pemeriksaan Konsensus Otomatis**: Sistem memeriksa apakah seluruh anggota di `capsule_users` untuk kapsul tersebut sudah `is_confirm_to_open == true` semua. Jika **seluruhnya sudah `true`**, maka `capsules.is_open` otomatis diubah menjadi `true`!
-
-### Headers
-
-| Header          | Type   | Required | Contoh                         |
-|-----------------|--------|----------|--------------------------------|
-| `Authorization` | string | ✅       | `Bearer eyJhbGciOiJIUzI1Ni...` |
-| `Content-Type`  | string | ✅       | `application/json`             |
-
-### Request Body
-
-```json
-{
-  "capsule_user": 1,
-  "secret_key": "RahasiaPribadiJohn"
-}
-```
-*(Catatan: `capsule_user` dapat berupa ID dari baris `capsule_users` atau ID `capsule`. Jika memanggil endpoint `/capsules/:id/confirm-open`, ID kapsul juga otomatis diambil dari parameter URL).*
-
-| Field          | Type           | Required | Deskripsi                                        |
-|----------------|----------------|----------|--------------------------------------------------|
-| `capsule_user` | integer/string | ❌       | ID `capsule_users` atau ID `capsule` (opsional jika via URL param) |
-| `secret_key`   | string         | ✅       | Secret key pribadi yang dimasukkan saat buat/join |
-
-### Response `200 OK` (Belum Semua Anggota Konfirmasi)
-
-```json
-{
-  "success": true,
-  "message": "Your confirmation has been recorded. Waiting for other members to confirm.",
-  "data": {
-    "capsule_user_id": 1,
-    "is_confirm_to_open": true,
-    "is_capsule_opened": false,
-    "total_members": 3,
-    "confirmed_members": 2,
-    "message": "Your confirmation has been recorded. Waiting for other members to confirm."
-  }
-}
-```
-
-### Response `200 OK` (Semua Anggota Sudah Konfirmasi -> Kapsul Terbuka!)
-
-```json
-{
-  "success": true,
-  "message": "All members have confirmed their secret keys! Capsule is now fully OPENED 🎉",
-  "data": {
-    "capsule_user_id": 2,
-    "is_confirm_to_open": true,
-    "is_capsule_opened": true,
-    "total_members": 3,
-    "confirmed_members": 3,
-    "message": "All members have confirmed their secret keys! Capsule is now fully OPENED 🎉"
-  }
-}
-```
-
-### Response `400 Bad Request` (Waktu `date_open` Belum Tercapai)
-
-```json
-{
-  "success": false,
-  "message": "Capsule cannot be opened yet. The opening date is 2026-12-31T23:59:59.000Z."
-}
-```
-
-### Response `400 Bad Request` (Secret Key Salah)
-
-```json
-{
-  "success": false,
-  "message": "Invalid secret key."
-}
-```
-
-### Response `400 Bad Request` (Kapsul Sudah Pernah Terbuka)
-
-```json
-{
-  "success": false,
-  "message": "Capsule is already opened."
-}
-```
-
----
-
-## Pengelolaan capsule
-
-Capsule baru menyimpan `created_at`. Capsule yang sudah ada sebelum migrasi tidak
-memiliki tanggal pembuatan yang dapat dipulihkan; nilainya tetap `null` dan API
-tidak mengarang tanggal untuk data lama.
-
-Sinkronkan schema dari folder `memoire-api` dengan `npm run db:push`.
-
-### DELETE `/capsules/:id`
-
-Hanya pembuat capsule yang dapat menghapusnya. Penghapusan menghapus capsule,
-keanggotaan, memory, serta lampiran memory.
-
-### DELETE `/capsules/:id/membership`
-
-Anggota selain pembuat dapat keluar dari capsule. Memory yang sudah disimpan
-anggota tersebut tetap berada di dalam capsule.
-
-Kedua endpoint mengembalikan `403` jika pengguna tidak memiliki hak yang sesuai
-dan `404` jika capsule tidak ditemukan.
+Run lifecycle unit tests with `npm run test:capsule`. The database integration
+workflow uses temporary users and capsules in the configured database and
+removes those records when finished; opt in explicitly with
+`MEMOIRE_TEST_ALLOW_TEMP_DATA=1 npm run test:capsule:integration`.

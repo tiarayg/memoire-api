@@ -4,17 +4,23 @@ import { authMiddleware } from "../../utils/auth_middleware.js";
 import {
   listMyCapsules,
   createCapsule,
+  listCapsuleDrafts,
+  getCapsuleDraft,
+  createCapsuleDraft,
+  updateCapsuleDraft,
+  sealCapsuleDraft,
   joinCapsule,
   getCapsuleContents,
-  confirmOpenCapsule,
   deleteCapsule,
   leaveCapsule,
 } from "./controller.js";
 import {
   createCapsuleValidator,
+  createCapsuleDraftValidator,
+  updateCapsuleDraftValidator,
+  sealCapsuleDraftValidator,
   joinCapsuleValidator,
   getContentsValidator,
-  confirmOpenValidator,
 } from "./validator.js";
 
 const upload = multer({
@@ -33,15 +39,33 @@ router.use(authMiddleware);
 // 1. GET /capsules (List capsules milik user)
 router.get("/", listMyCapsules);
 
+// Drafts are visible only to their creator.
+router.get("/drafts", listCapsuleDrafts);
+router.post(
+  "/drafts",
+  upload.array("images", 5),
+  createCapsuleDraftValidator,
+  createCapsuleDraft
+);
+router.get("/drafts/:id", getContentsValidator, getCapsuleDraft);
+router.patch(
+  "/drafts/:id",
+  upload.array("images", 5),
+  updateCapsuleDraftValidator,
+  updateCapsuleDraft
+);
+router.post(
+  "/drafts/:id/seal",
+  upload.array("images", 5),
+  sealCapsuleDraftValidator,
+  sealCapsuleDraft
+);
+
 // 2. POST /capsules (Buat capsule baru, termasuk memory awal opsional)
 router.post("/", upload.array("images", 5), createCapsuleValidator, createCapsule);
 
 // 3. POST /capsules/join (Join ke capsule via unique_id)
 router.post("/join", joinCapsuleValidator, joinCapsule);
-
-// 5. POST /capsules/confirm-open atau /capsules/:id/confirm-open (Menyetujui pembukaan capsule)
-router.post("/confirm-open", confirmOpenValidator, confirmOpenCapsule);
-router.post("/:id/confirm-open", confirmOpenValidator, confirmOpenCapsule);
 
 // 4. GET /capsules/:id/contents (Lihat capsule content)
 router.get("/:id/contents", getContentsValidator, getCapsuleContents);

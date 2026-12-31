@@ -5,6 +5,7 @@ import {
   capsule_contents,
   capsule_content_images,
 } from "../../db/schema/index.js";
+import { isCapsuleOpenAt } from "./lifecycle.js";
 
 export async function capsuleUploadAccessMiddleware(req, res, next) {
   const fileName = req.originalUrl.split("?")[0].split("/").pop();
@@ -13,8 +14,7 @@ export async function capsuleUploadAccessMiddleware(req, res, next) {
   const [image] = await db
     .select({
       date_open: capsules.date_open,
-      capsule_type: capsules.capsule_type,
-      is_open: capsules.is_open,
+      is_draft: capsules.is_draft,
     })
     .from(capsule_content_images)
     .innerJoin(
@@ -30,12 +30,7 @@ export async function capsuleUploadAccessMiddleware(req, res, next) {
     )
     .limit(1);
 
-  const openingTime = image ? new Date(image.date_open).getTime() : NaN;
-  const dateReached = Number.isFinite(openingTime) && Date.now() >= openingTime;
-  const isUnlocked =
-    dateReached &&
-    image &&
-    (image.capsule_type === "personal" || image.is_open);
+  const isUnlocked = image && isCapsuleOpenAt(image);
   if (!isUnlocked) {
     return res.sendStatus(404);
   }

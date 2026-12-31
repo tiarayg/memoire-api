@@ -10,7 +10,8 @@ yarn-error.log*
 .env.*.local
 
 # Drizzle
-drizzle/
+drizzle/*
+!drizzle/0000_capsule_drafts.sql
 
 # Uploads
 uploads/
