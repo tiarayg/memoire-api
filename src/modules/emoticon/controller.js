@@ -1,9 +1,6 @@
+import { asyncHandler } from "../../utils/asyncHandler.js";
 import { handleValidation } from "../../utils/validate.js";
-import {
-  successResponse,
-  errorResponse,
-  serverErrorResponse,
-} from "../../utils/response.js";
+import { successResponse } from "../../utils/response.js";
 import {
   getAllEmoticonsService,
   getEmoticonByIdService,
@@ -13,60 +10,35 @@ import {
 } from "./service.js";
 
 // GET /emoticons
-export async function getAllEmoticons(req, res) {
-  try {
-    const data = await getAllEmoticonsService(req.query);
-    return successResponse(res, "Emoticons retrieved.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+export const getAllEmoticons = asyncHandler(async (req, res) => {
+  const data = await getAllEmoticonsService(req.query);
+  return successResponse(res, "Emoticons retrieved.", data);
+});
 
 // GET /emoticons/:id
-export async function getEmoticonById(req, res) {
+export const getEmoticonById = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await getEmoticonByIdService(req.params.id);
-    return successResponse(res, "Emoticon retrieved.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await getEmoticonByIdService(req.params.id);
+  return successResponse(res, "Emoticon retrieved.", data);
+});
 
 // POST /emoticons
-export async function createEmoticon(req, res) {
+export const createEmoticon = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await createEmoticonService(req.body);
-    return successResponse(res, "Emoticon created.", data, 201);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await createEmoticonService(req.body);
+  return successResponse(res, "Emoticon created.", data, 201);
+});
 
 // PUT /emoticons/:id
-export async function updateEmoticon(req, res) {
+export const updateEmoticon = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await updateEmoticonService(req.params.id, req.body);
-    return successResponse(res, "Emoticon updated.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await updateEmoticonService(req.params.id, req.body);
+  return successResponse(res, "Emoticon updated.", data);
+});
 
 // DELETE /emoticons/:id
-export async function deleteEmoticon(req, res) {
+export const deleteEmoticon = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    await deleteEmoticonService(req.params.id);
-    return successResponse(res, "Emoticon deleted.");
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  await deleteEmoticonService(req.params.id);
+  return successResponse(res, "Emoticon deleted.");
+});

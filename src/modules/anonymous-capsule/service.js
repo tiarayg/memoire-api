@@ -33,6 +33,47 @@ async function uploadAnonymousImages(files) {
   return uploadedUrls;
 }
 
+function buildAnonymousCapsuleSelect(
+  currentUserId = null,
+  currentUserIsAdmin = false
+) {
+  return {
+    id: anonymous_capsules.id,
+    emoticons_id: anonymous_capsules.emoticons_id,
+    title: anonymous_capsules.title,
+    content: anonymous_capsules.content,
+    created_at: anonymous_capsules.created_at,
+    can_delete: currentUserId
+      ? sql`(${anonymous_capsules.user_id} = ${Number(currentUserId)} OR ${Boolean(currentUserIsAdmin)})`
+      : sql`false`,
+    emoticon: {
+      id: emoticons.id,
+      name: emoticons.name,
+    },
+    images: sql`COALESCE(
+      (
+        SELECT json_agg(json_build_object('id', img.id, 'img_url', img.img_url))
+        FROM ${anonymous_capsule_images} img
+        WHERE img.anonymous_capsule_id = ${anonymous_capsules.id}
+      ),
+      '[]'::json
+    )`,
+    likes_count: sql`(
+      SELECT COUNT(*)::int
+      FROM ${anonymous_capsule_likes} lk
+      WHERE lk.anonymous_capsule_id = ${anonymous_capsules.id}
+    )`,
+    is_liked: currentUserId
+      ? sql`EXISTS (
+          SELECT 1
+          FROM ${anonymous_capsule_likes} lk2
+          WHERE lk2.anonymous_capsule_id = ${anonymous_capsules.id}
+            AND lk2.user_id = ${Number(currentUserId)}
+        )`
+      : sql`false`,
+  };
+}
+
 // ─── 1. GET /anonymous-capsule (shared latest-first feed) ───────────────────
 export async function getAllAnonymousCapsulesService(
   query,
@@ -63,41 +104,7 @@ export async function getAllAnonymousCapsulesService(
       .from(anonymous_capsules)
       .where(whereCondition),
     db
-      .select({
-        id: anonymous_capsules.id,
-        emoticons_id: anonymous_capsules.emoticons_id,
-        title: anonymous_capsules.title,
-        content: anonymous_capsules.content,
-        created_at: anonymous_capsules.created_at,
-        can_delete: currentUserId
-          ? sql`(${anonymous_capsules.user_id} = ${Number(currentUserId)} OR ${Boolean(currentUserIsAdmin)})`
-          : sql`false`,
-        emoticon: {
-          id: emoticons.id,
-          name: emoticons.name,
-        },
-        images: sql`COALESCE(
-          (
-            SELECT json_agg(json_build_object('id', img.id, 'img_url', img.img_url))
-            FROM ${anonymous_capsule_images} img
-            WHERE img.anonymous_capsule_id = ${anonymous_capsules.id}
-          ),
-          '[]'::json
-        )`,
-        likes_count: sql`(
-          SELECT COUNT(*)::int
-          FROM ${anonymous_capsule_likes} lk
-          WHERE lk.anonymous_capsule_id = ${anonymous_capsules.id}
-        )`,
-        is_liked: currentUserId
-          ? sql`EXISTS (
-              SELECT 1
-              FROM ${anonymous_capsule_likes} lk2
-              WHERE lk2.anonymous_capsule_id = ${anonymous_capsules.id}
-                AND lk2.user_id = ${Number(currentUserId)}
-            )`
-          : sql`false`,
-      })
+      .select(buildAnonymousCapsuleSelect(currentUserId, currentUserIsAdmin))
       .from(anonymous_capsules)
       .leftJoin(emoticons, eq(anonymous_capsules.emoticons_id, emoticons.id))
       .where(whereCondition)
@@ -119,41 +126,7 @@ export async function getAnonymousCapsuleByIdService(
   const capsuleId = Number(id);
 
   const [item] = await db
-    .select({
-      id: anonymous_capsules.id,
-      emoticons_id: anonymous_capsules.emoticons_id,
-      title: anonymous_capsules.title,
-      content: anonymous_capsules.content,
-      created_at: anonymous_capsules.created_at,
-      can_delete: currentUserId
-        ? sql`(${anonymous_capsules.user_id} = ${Number(currentUserId)} OR ${Boolean(currentUserIsAdmin)})`
-        : sql`false`,
-      emoticon: {
-        id: emoticons.id,
-        name: emoticons.name,
-      },
-      images: sql`COALESCE(
-        (
-          SELECT json_agg(json_build_object('id', img.id, 'img_url', img.img_url))
-          FROM ${anonymous_capsule_images} img
-          WHERE img.anonymous_capsule_id = ${anonymous_capsules.id}
-        ),
-        '[]'::json
-      )`,
-      likes_count: sql`(
-        SELECT COUNT(*)::int
-        FROM ${anonymous_capsule_likes} lk
-        WHERE lk.anonymous_capsule_id = ${anonymous_capsules.id}
-      )`,
-      is_liked: currentUserId
-        ? sql`EXISTS (
-            SELECT 1
-            FROM ${anonymous_capsule_likes} lk2
-            WHERE lk2.anonymous_capsule_id = ${anonymous_capsules.id}
-              AND lk2.user_id = ${Number(currentUserId)}
-          )`
-        : sql`false`,
-    })
+    .select(buildAnonymousCapsuleSelect(currentUserId, currentUserIsAdmin))
     .from(anonymous_capsules)
     .leftJoin(emoticons, eq(anonymous_capsules.emoticons_id, emoticons.id))
     .where(eq(anonymous_capsules.id, capsuleId))

@@ -1,5 +1,6 @@
+import { asyncHandler } from "../../utils/asyncHandler.js";
 import { handleValidation } from "../../utils/validate.js";
-import { successResponse, errorResponse, serverErrorResponse } from "../../utils/response.js";
+import { successResponse } from "../../utils/response.js";
 import {
   registerService,
   loginService,
@@ -10,73 +11,43 @@ import {
 } from "./service.js";
 
 // POST /auth/register
-export async function register(req, res) {
+export const register = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await registerService(req.body);
-    return successResponse(res, "Registration successful.", data, 201);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await registerService(req.body);
+  return successResponse(res, "Registration successful.", data, 201);
+});
 
 // POST /auth/login
-export async function login(req, res) {
+export const login = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await loginService(req.body);
-    return successResponse(res, "Login successful.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await loginService(req.body);
+  return successResponse(res, "Login successful.", data);
+});
 
 // POST /auth/login-google
-export async function loginGoogle(req, res) {
+export const loginGoogle = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await loginGoogleService(req.body);
-    return successResponse(res, "Google login successful.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await loginGoogleService(req.body);
+  return successResponse(res, "Google login successful.", data);
+});
 
 // POST /auth/forgot-password/email
-export async function forgotPasswordEmail(req, res) {
+export const forgotPasswordEmail = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await sendForgotPasswordOtpService(req.body);
-    return successResponse(res, data.message);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await sendForgotPasswordOtpService(req.body);
+  return successResponse(res, data.message);
+});
 
 // POST /auth/forgot-password/submit-otp
-export async function submitOtp(req, res) {
+export const submitOtp = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await submitOtpService(req.body);
-    return successResponse(res, "OTP verified successfully.", data);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await submitOtpService(req.body);
+  return successResponse(res, "OTP verified successfully.", data);
+});
 
 // POST /auth/forgot-password/reset-password
-export async function resetPassword(req, res) {
+export const resetPassword = asyncHandler(async (req, res) => {
   if (!handleValidation(req, res)) return;
-  try {
-    const data = await resetPasswordService(req.body);
-    return successResponse(res, data.message);
-  } catch (err) {
-    if (err.status) return errorResponse(res, err.message, null, err.status);
-    return serverErrorResponse(res, err);
-  }
-}
+  const data = await resetPasswordService(req.body);
+  return successResponse(res, data.message);
+});

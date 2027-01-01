@@ -24,7 +24,6 @@ app.use("/auth", authRouter);
 app.use("/emoticons", emoticonRouter);
 app.use("/anonymous-capsule", anonymousCapsuleRouter);
 app.use("/capsules", capsuleRouter);
-app.use("/capsule", capsuleRouter);
 
 app.get("/", (req, res) => {
   res.json({ message: "Memoire API is running 🎉" });

@@ -90,38 +90,42 @@ export async function listMyCapsulesService(userId, query) {
   ]);
 
   const total = countResult[0]?.count ?? 0;
-  const safeItems = await Promise.all(
-    items.map(async (item) => {
-      const isUnlocked = isCapsuleOpenAt(item.capsule, requestTime);
-      if (isUnlocked) {
-        if (!item.capsule.is_open) {
-          await db
-            .update(capsules)
-            .set({ is_open: true })
-            .where(eq(capsules.id, item.capsule.id));
-        }
-        return {
-          ...item,
-          capsule: {
-            ...item.capsule,
-            is_open: true,
-            is_unlocked: true,
-          },
-        };
+  const idsToOpen = [];
+  const safeItems = items.map((item) => {
+    const isUnlocked = isCapsuleOpenAt(item.capsule, requestTime);
+    if (isUnlocked) {
+      if (!item.capsule.is_open) {
+        idsToOpen.push(item.capsule.id);
       }
-
-      const { name, description, created_by, ...publicCapsule } = item.capsule;
-      const { creator, ...publicItem } = item;
       return {
-        ...publicItem,
+        ...item,
         capsule: {
-          ...publicCapsule,
-          is_open: false,
-          is_unlocked: false,
+          ...item.capsule,
+          is_open: true,
+          is_unlocked: true,
         },
       };
-    })
-  );
+    }
+
+    const { name, description, created_by, ...publicCapsule } = item.capsule;
+    const { creator, ...publicItem } = item;
+    return {
+      ...publicItem,
+      capsule: {
+        ...publicCapsule,
+        is_open: false,
+        is_unlocked: false,
+      },
+    };
+  });
+
+  if (idsToOpen.length > 0) {
+    await db
+      .update(capsules)
+      .set({ is_open: true })
+      .where(inArray(capsules.id, idsToOpen));
+  }
+
   return paginatedData(safeItems, total, page, limit);
 }
 
